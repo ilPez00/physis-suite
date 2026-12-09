@@ -148,17 +148,18 @@ Tested on this machine (15 unit/integration tests):
 - `install.sh`/`install-phone.sh` in a throwaway `HOME`, including bridge config;
 - `bundle --fetch`/`--check` for all 13 vendored entries into an external data
   directory: full depth-1 trees, pinned SHAs, all declared paths present;
-- manifest, QML and OWL structural checks, `bash -n`, `py_compile`.
+- manifest/QML structural checks, OWL parse+compile with upstream Owl.js,
+  `bash -n`, `py_compile`.
 
 Not verified here (say so, do not claim):
 
-- QML in a live Omarchy/Quickshell session. `qmlling` is not installed on this
-  host, and the host is niri/DMS rather than Omarchy. The QML is written against
-  the first-party `omarchy.weather` plugin shape, but registration/click behavior
-  is unproven.
-- OWL in the official Olauncher runtime. No Java/OWL checker is available here.
-  The files follow the documented `widget`/`meta`/`source`/`cmd`/`json`/`Text`
-  subset; the official checker has not run.
+- QML in a live Omarchy/Quickshell session. No `qmlling` binary in the
+  available Qt packages (tried Debian/Ubuntu/Arch containers), and the host is
+  niri/DMS rather than Omarchy. The QML is written against the first-party
+  `omarchy.weather` plugin shape, but registration/click behavior is unproven.
+- OWL runtime/rendering on Olauncher. All 7 files parse and compile with the
+  upstream Owl.js parser/compiler (`omalauncher-omarchy-plugin`,
+  `owl/VERSION` 1e3aaa7…, Node 22), but the phone tiles/runtime have not run.
 - `install.sh --bridge` and the systemd user unit on a real Omarchy session.
 - The phone path inside Olauncher (proot) and its bridge.
 
