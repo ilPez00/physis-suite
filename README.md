@@ -135,7 +135,7 @@ build.
 
 ## Tested vs not tested
 
-Tested on this machine (13 unit/integration tests):
+Tested on this machine (15 unit/integration tests):
 
 - helper JSON envelope (`ok`/`data`/`error`/`generated_at`) and exit codes;
 - world counts, gate missing-claims mapping, evidence after world;
