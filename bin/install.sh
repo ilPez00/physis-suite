@@ -86,7 +86,7 @@ if [ "$BRIDGE" = "1" ]; then
   echo "token file: $TOKEN_FILE"
   if [ -n "${IP:-}" ]; then
     echo "phone bridge URL: http://${IP}:8777"
-    echo "on the phone run: ~/.local/bin/physis-suite bridge-set http://${IP}:8777 \$(cat ~/.config/physis-suite/token)"
+    echo "on the phone run: $PLUGIN_DIR/bin/install-phone.sh --url http://${IP}:8777 --token <token in $TOKEN_FILE>"
   else
     echo "set the URL with: physis-suite bridge-set http://<desktop-lan-ip>:8777 <token>"
   fi

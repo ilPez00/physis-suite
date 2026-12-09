@@ -39,12 +39,12 @@ The JSON envelope is the contract for both frontends and the bridge:
 ## Install on Omarchy
 
 ```sh
-git clone <this-repo> ~/physis-suite
+git clone https://github.com/ilPez00/physis-suite.git ~/physis-suite
 cd ~/physis-suite
 ./bin/install.sh
 ```
 
-Or, after `omarchy plugin add <this-repo> --enable`, run the copy's installer:
+Or, after `omarchy plugin add https://github.com/ilPez00/physis-suite.git --enable`, run the copy's installer:
 
 ```sh
 ~/.config/omarchy/plugins/io.github.ilpez00.physis/bin/install.sh
@@ -76,11 +76,12 @@ This installs a user service on `0.0.0.0:8777` with a generated token in
    cd ~/physis-suite
    ./bin/install-phone.sh \
      --url http://<desktop-lan-ip>:8777 \
-     --token "$(cat ~/.config/physis-suite/token)"   # on the desktop
+     --token '<paste the token from the desktop>'
    ```
 
-   Without `--url/--token`, run `physis-suite bridge-set http://<ip>:8777 <token>`
-   later. `install-phone.sh` installs the helper and the same OWL widgets under
+   On the desktop, read the token once with `cat ~/.config/physis-suite/token`
+   (mode 0600) and paste it. Without `--url/--token`, run
+   `physis-suite bridge-set http://<ip>:8777 <token>` later. `install-phone.sh` installs the helper and the same OWL widgets under
    `~/.config/omarchy-widgets` and writes `~/.config/physis-suite/config.json`.
 3. If the desktop is asleep/off, widgets show `unavailable`; they never hang
    silently (source timeouts are bounded).
