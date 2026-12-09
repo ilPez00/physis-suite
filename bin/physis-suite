@@ -1,0 +1,1065 @@
+#!/usr/bin/env python3
+"""physis-suite — one console for the public Physis projects that are not physis-next.
+
+The plugin is an Omarchy shell bar widget and an Omalauncher OWL widget pack.
+This helper is the shared brain behind both: it reports status, reads a world,
+runs the claims gate, summarises the evidence log, queries the coherence graph
+when one is configured, and can serve the same read-only data to a phone on the
+LAN. It uses the standard library only.
+
+Commands:
+  status            component/tool health (--json)
+  world [PATH]      Physis Computer world counts, optional HTML export/open
+  gate CLAIMS       run the claims gate (--json)
+  evidence [PATH]   observation-log summary (--json)
+  coherence         coherence snapshot if a bridge is configured (--json)
+  replant           replay-store stats if the replant CLI exists (--json)
+  components        the bundle manifest, with fetch/vendored state (--json)
+  bundle [--fetch]  pin/fetch the non-next public projects (audit index)
+  serve             read-only HTTP bridge for Omalauncher (token required)
+  bridge-set|print|clear
+  install-widgets   copy the OWL widgets into a widgets directory
+  open-tui          open the terminal dashboard
+  tui               the terminal dashboard (--watch)
+
+Security: `serve` is read-only, token-protected, and does not execute arbitrary
+commands. It only runs the fixed commands above. Do not expose it to the
+internet without a reverse proxy and your own hardening.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
+
+APP = "physis-suite"
+VERSION = "0.1.0"
+
+CONFIG_DIR = os.path.expanduser(os.environ.get("PHYSIS_SUITE_CONFIG_DIR", "~/.config/physis-suite"))
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+DATA_DIR = os.path.expanduser(os.environ.get("PHYSIS_SUITE_DATA_DIR", "~/.local/share/physis-suite"))
+CACHE_DIR = os.path.expanduser(os.environ.get("PHYSIS_SUITE_CACHE_DIR", "~/.cache/physis-suite"))
+
+DEFAULTS = {
+    "world": "~/dev/physis-next",
+    "claims": "~/.config/physis-suite/claims.txt",
+    "replant_store": "~/.local/share/physis-suite/replant",
+    "coherence_url": "",
+    "plugin_dir": "",
+    "bridge": None,
+}
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def expand(path: str) -> str:
+    return os.path.expanduser(os.path.expandvars(path or ""))
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            cfg.update(data)
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def plugin_dir() -> str:
+    cfg = load_config()
+    return cfg.get("plugin_dir") or os.environ.get("PHYSIS_SUITE_PLUGIN_DIR") or os.path.dirname(
+        os.path.dirname(os.path.realpath(__file__))
+    )
+
+
+def bundle_data() -> dict:
+    path = os.path.join(plugin_dir(), "bundle.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"schemaVersion": 1, "components": [], "notes": "bundle.json not found"}
+
+
+def run(cmd: list[str], timeout: float = 30.0, cwd: str | None = None) -> dict:
+    try:
+        p = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=cwd,
+            env=os.environ.copy(),
+        )
+        return {"code": p.returncode, "stdout": p.stdout, "stderr": p.stderr}
+    except FileNotFoundError:
+        return {"code": 127, "stdout": "", "stderr": "command not found: " + cmd[0]}
+    except subprocess.TimeoutExpired:
+        return {"code": 124, "stdout": "", "stderr": f"timeout after {timeout:g}s: {cmd[0]}"}
+    except OSError as exc:
+        return {"code": 126, "stdout": "", "stderr": str(exc)}
+
+
+def parse_json(text: str) -> dict | None:
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def tail(text: str, n: int = 800) -> str:
+    text = (text or "").strip()
+    return text[-n:]
+
+
+def component(name: str, status: str, detail: str, **extra) -> dict:
+    item = {"name": name, "status": status, "detail": detail}
+    item.update(extra)
+    return item
+
+
+def envelope(data: dict, error: str | None = None) -> dict:
+    """One JSON shape for the desktop panel, the OWL widgets and the bridge."""
+    if not isinstance(data, dict):
+        data = {"ok": False, "detail": "no data"}
+    return {
+        "ok": bool(data.get("ok")),
+        "data": data,
+        "error": error,
+        "generated_at": now_iso(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# data collectors
+
+
+def status_data() -> dict:
+    cfg = load_config()
+    comps: list[dict] = []
+
+    physis = shutil.which("physis")
+    if physis:
+        r = run([physis, "--version"], 10)
+        version = (r["stdout"] or r["stderr"]).strip().splitlines()
+        comps.append(component("physis", "ok", version[0] if version else "found", binary=physis))
+    else:
+        comps.append(component("physis", "missing", "physis not on PATH (install Physis Computer 1.10+)"))
+
+    world = expand(cfg.get("world", DEFAULTS["world"]))
+    comps.append(
+        component(
+            "world-path",
+            "ok" if os.path.isdir(world) else "warn",
+            world + ("" if os.path.isdir(world) else " (missing; pass a path or set config world)"),
+        )
+    )
+
+    claims = expand(cfg.get("claims", DEFAULTS["claims"]))
+    comps.append(
+        component(
+            "claims",
+            "ok" if os.path.isfile(claims) else "warn",
+            claims + ("" if os.path.isfile(claims) else " (optional; create one to use the gate widget)"),
+        )
+    )
+
+    replant_bin = shutil.which("replant")
+    comps.append(
+        component(
+            "replant",
+            "ok" if replant_bin else "warn",
+            replant_bin or "replant CLI not on PATH (source: ilPez00/physis-replant)",
+        )
+    )
+
+    relate_bin = shutil.which("physis-relate")
+    comps.append(
+        component(
+            "physis-relate",
+            "ok" if relate_bin else "warn",
+            relate_bin or "physis-relate CLI not on PATH (source: ilPez00/physis-relate)",
+        )
+    )
+
+    entries = [c for c in bundle_data().get("components", []) if c.get("vendored")]
+    present = 0
+    states = []
+    for entry in entries:
+        path = os.path.join(DATA_DIR, "vendor", entry["id"])
+        git = os.path.join(path, ".git")
+        if not os.path.isdir(git):
+            states.append(f"{entry['id']}:not-fetched")
+            continue
+        r = run(["git", "-C", path, "rev-parse", "HEAD"], 5)
+        head = r["stdout"].strip()
+        if r["code"] == 0 and head == entry.get("sha"):
+            present += 1
+            states.append(f"{entry['id']}:ok")
+        else:
+            states.append(f"{entry['id']}:stale")
+    vendor_detail = f"{present}/{len(entries)} fetched" + ("" if entries else " (nothing vendored; run: physis-suite bundle --fetch)")
+    if states:
+        vendor_detail += " · " + "; ".join(states)
+    comps.append(component(
+        "vendor",
+        "ok" if entries and present == len(entries) else ("warn" if present else "missing"),
+        vendor_detail,
+    ))
+
+    coherence_url = (cfg.get("coherence_url") or os.environ.get("PHYSIS_COHERENCE_URL") or "").strip()
+    comps.append(
+        component(
+            "coherence",
+            "ok" if coherence_url else "warn",
+            coherence_url or "not configured (set config coherence-url or PHYSIS_COHERENCE_URL)",
+        )
+    )
+
+    bridge = cfg.get("bridge")
+    bridge_info = None
+    if isinstance(bridge, dict) and bridge.get("url"):
+        bridge_info = {"url": bridge["url"], "configured": True}
+        r = http_json(bridge["url"], bridge.get("token"), "/status", 3)
+        if r.get("ok"):
+            bridge_info["status"] = "reachable"
+        else:
+            bridge_info["status"] = "unreachable"
+            bridge_info["detail"] = r.get("detail", "")
+    else:
+        bridge_info = {"configured": False}
+
+    return {
+        "ok": not any(c["name"] == "physis" and c["status"] == "missing" for c in comps),
+        "component_count": len(comps),
+        "components": comps,
+        "bridge": bridge_info,
+        "ts": now_iso(),
+    }
+
+
+def http_json(base: str, token: str | None, path: str, timeout: float = 4.0) -> dict:
+    url = base.rstrip("/") + path
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        req = Request(url, headers=headers)
+        with urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(1024 * 1024)
+        data = json.loads(raw)
+        return {"ok": True, "data": data}
+    except (HTTPError, URLError, ValueError, TimeoutError, OSError) as exc:
+        return {"ok": False, "detail": str(exc)}
+
+
+def world_data(path: str, timeout: float = 120.0, export: str | None = None) -> dict:
+    path = expand(path)
+    physis = shutil.which("physis")
+    if not physis:
+        return {"ok": False, "detail": "physis not on PATH"}
+    if not os.path.exists(path):
+        return {"ok": False, "detail": f"path not found: {path}"}
+
+    r = run([physis, "computer", path, "--json"], timeout)
+    if r["code"] != 0:
+        return {"ok": False, "detail": f"physis computer exited {r['code']}", "stderr": tail(r["stderr"])}
+    data = parse_json(r["stdout"])
+    if not data:
+        return {"ok": False, "detail": "physis computer did not print JSON", "stderr": tail(r["stderr"])}
+
+    out = {
+        "ok": True,
+        "path": os.path.abspath(path),
+        "world": data.get("world") or {},
+        "decision": (data.get("decision_trace") or {}).get("decision"),
+        "agent_tokens": (data.get("agent_packet") or {}).get("stats", {}).get("assembled_tokens"),
+        "ts": now_iso(),
+    }
+    if export:
+        target = expand(export)
+        if not target.endswith(".html"):
+            target += ".html"
+        er = run([physis, "export", "--html", target, "--path", path, "--json"], timeout)
+        out["export"] = target
+        out["export_ok"] = er["code"] == 0
+        if er["code"] != 0:
+            out["export_error"] = tail(er["stderr"] or er["stdout"])
+    return out
+
+
+def gate_data(claims: str, path: str, timeout: float = 120.0) -> dict:
+    claims = expand(claims)
+    path = expand(path)
+    physis = shutil.which("physis")
+    if not physis:
+        return {"ok": False, "verdict": "invalid", "detail": "physis not on PATH"}
+    if not os.path.isfile(claims):
+        return {"ok": False, "verdict": "invalid", "detail": f"claims file not found: {claims}"}
+    if not os.path.isdir(path):
+        return {"ok": False, "verdict": "invalid", "detail": f"world path not found: {path}"}
+
+    r = run([physis, "gate", claims, "--path", path, "--json"], timeout)
+    verdict = {0: "verified", 1: "refuted", 2: "no_evidence", 3: "invalid"}.get(r["code"], "error")
+    report = parse_json(r["stdout"])
+    return {
+        "ok": r["code"] == 0,
+        "exit": r["code"],
+        "verdict": verdict,
+        "claims": claims,
+        "path": path,
+        "report": report if report is not None else tail(r["stdout"], 4000),
+        "stderr": tail(r["stderr"]) if r["stderr"].strip() else "",
+        "ts": now_iso(),
+    }
+
+
+def evidence_data(path: str, limit: int = 200, timeout: float = 60.0) -> dict:
+    path = expand(path)
+    physis = shutil.which("physis")
+    if not physis:
+        return {"ok": False, "detail": "physis not on PATH"}
+    if not os.path.isdir(path):
+        return {"ok": False, "detail": f"path not found: {path}"}
+    r = run([physis, "history", "--json", "--limit", str(limit), "--path", path], timeout)
+    if r["code"] != 0:
+        return {"ok": False, "detail": f"physis history exited {r['code']}", "stderr": tail(r["stderr"])}
+    data = parse_json(r["stdout"])
+    if not data:
+        return {"ok": False, "detail": "physis history did not print JSON", "stderr": tail(r["stderr"])}
+    observations = data.get("observations") or data.get("rows") or []
+    if not isinstance(observations, list):
+        observations = []
+    corrections = sum(
+        1
+        for o in observations
+        if "supersed" in (o.get("body") or "").lower()
+        or o.get("produced_by") in {"correct", "correction", "supersede"}
+    )
+    sources = Counter(str(o.get("source") or "unknown") for o in observations)
+    return {
+        "ok": True,
+        "path": os.path.abspath(path),
+        "count": data.get("count", len(observations)),
+        "latest": observations[0] if observations else None,
+        "corrections": corrections,
+        "sources": dict(sources),
+        "observations": observations[: max(1, min(limit, 20))],
+        "ts": now_iso(),
+    }
+
+
+def coherence_data(url: str | None = None, timeout: float = 6.0) -> dict:
+    base = (url or load_config().get("coherence_url") or os.environ.get("PHYSIS_COHERENCE_URL") or "").strip()
+    if not base:
+        return {"ok": False, "detail": "no coherence URL configured (set config coherence-url or PHYSIS_COHERENCE_URL)"}
+    target = base if base.rstrip("/").endswith("/snapshot") else base.rstrip("/") + "/api/v1/coherence/snapshot"
+    try:
+        req = Request(target, headers={"Accept": "application/json"})
+        with urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(1024 * 1024))
+        return {"ok": True, "url": target, "snapshot": data, "ts": now_iso()}
+    except (HTTPError, URLError, ValueError, TimeoutError, OSError) as exc:
+        return {"ok": False, "url": target, "detail": str(exc)}
+
+
+def replant_data(store: str | None = None, timeout: float = 30.0) -> dict:
+    cfg = load_config()
+    store = expand(store or cfg.get("replant_store", DEFAULTS["replant_store"]))
+    binary = shutil.which("replant")
+    if not binary:
+        return {
+            "ok": False,
+            "detail": "replant CLI not on PATH (source: ilPez00/physis-replant; the bundle index carries it)",
+            "store": store,
+        }
+    r = run([binary, "stats", "--store", store], timeout)
+    data = parse_json(r["stdout"])
+    return {
+        "ok": r["code"] == 0,
+        "exit": r["code"],
+        "store": store,
+        "stats": data if data is not None else tail(r["stdout"], 4000),
+        "stderr": tail(r["stderr"]) if r["stderr"].strip() else "",
+        "ts": now_iso(),
+    }
+
+
+def components_data() -> dict:
+    bundle = bundle_data()
+    entries = bundle.get("components", [])
+    rows = []
+    for entry in entries:
+        vendored = bool(entry.get("vendored"))
+        path = os.path.join(DATA_DIR, "vendor", entry["id"])
+        state = "not-vendored"
+        if vendored:
+            if os.path.isdir(os.path.join(path, ".git")):
+                r = run(["git", "-C", path, "rev-parse", "HEAD"], 5)
+                state = "ok" if r["stdout"].strip() == entry.get("sha") else "stale"
+            else:
+                state = "not-fetched"
+        rows.append(
+            {
+                "id": entry.get("id"),
+                "repo": entry.get("repo"),
+                "sha": entry.get("sha"),
+                "license": entry.get("license"),
+                "kind": entry.get("kind"),
+                "purpose": entry.get("purpose"),
+                "vendored": vendored,
+                "vendor_state": state,
+            }
+        )
+    return {
+        "ok": True,
+        "excluded": bundle.get("excluded", []),
+        "notes": bundle.get("notes", ""),
+        "components": rows,
+        "ts": now_iso(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# commands
+
+
+def print_status(data: dict) -> None:
+    print(f"{APP} {VERSION} — {'ok' if data['ok'] else 'degraded'}")
+    for c in data["components"]:
+        print(f"  {c['status']:7} {c['name']:16} {c['detail']}")
+    b = data.get("bridge") or {}
+    if b.get("configured"):
+        print(f"  bridge  {b.get('status', 'unknown'):16} {b.get('url')}")
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    data = status_data()
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        print_status(data)
+    return 0 if data["ok"] else 1
+
+
+def cmd_world(args: argparse.Namespace) -> int:
+    path = args.path or load_config().get("world", DEFAULTS["world"])
+    export = args.export
+    if args.open:
+        export = export or os.path.join(expand(path), "physis-world.html")
+    data = world_data(path, args.timeout, export)
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        if not data.get("ok"):
+            print(f"world: {data.get('detail', 'failed')}", file=sys.stderr)
+            return 1
+        w = data.get("world") or {}
+        print(f"world: {data['path']}")
+        print(
+            f"  {w.get('files', '?')} files · {w.get('dirs', '?')} dirs · {w.get('entities', '?')} entities · "
+            f"{w.get('relations', '?')} relations · {w.get('rust_files', '?')} rust files"
+        )
+        if data.get("agent_tokens") is not None:
+            print(f"  agent packet: {data['agent_tokens']} tokens")
+        if data.get("export"):
+            print(f"  export: {data['export']}" + ("" if data.get("export_ok", True) else " (FAILED)"))
+        if args.open and data.get("export_ok", True):
+            target = data["export"]
+            opener = "xdg-open" if sys.platform.startswith("linux") else "open"
+            if shutil.which(opener):
+                subprocess.Popen([opener, target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                print(f"  open manually: {target}")
+    return 0 if data.get("ok") else 1
+
+
+def cmd_gate(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    claims = args.claims or cfg.get("claims", DEFAULTS["claims"])
+    path = args.path or cfg.get("world", DEFAULTS["world"])
+    data = gate_data(claims, path, args.timeout)
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        if not data.get("ok"):
+            print(f"gate: {data.get('detail') or data.get('verdict')}", file=sys.stderr)
+            return 1
+        print(f"gate: verified ({claims})")
+    return 0 if data.get("ok") else 1
+
+
+def cmd_evidence(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    path = args.path or cfg.get("world", DEFAULTS["world"])
+    data = evidence_data(path, args.limit, args.timeout)
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        if not data.get("ok"):
+            print(f"evidence: {data.get('detail', 'failed')}", file=sys.stderr)
+            return 1
+        print(f"evidence: {data['path']}")
+        print(f"  {data['count']} observations · {data['corrections']} corrections in the newest {args.limit}")
+        if data.get("latest"):
+            latest = data["latest"]
+            print(
+                f"  latest seq {latest.get('seq')} by {latest.get('produced_by')} "
+                f"({latest.get('source')}): {tail(str(latest.get('body')), 120)}"
+            )
+    return 0 if data.get("ok") else 1
+
+
+def cmd_coherence(args: argparse.Namespace) -> int:
+    data = coherence_data(args.url)
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        if not data.get("ok"):
+            print(f"coherence: {data.get('detail', 'unavailable')}", file=sys.stderr)
+            return 1
+        snap = data.get("snapshot") or {}
+        print(f"coherence: {data['url']}")
+        print(f"  {json.dumps(snap, sort_keys=True)[:2000]}")
+    return 0 if data.get("ok") else 1
+
+
+def cmd_replant(args: argparse.Namespace) -> int:
+    data = replant_data()
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        if not data.get("ok"):
+            print(f"replant: {data.get('detail', 'unavailable')}", file=sys.stderr)
+            return 1
+        print(f"replay store: {data['store']}")
+        print(f"  {json.dumps(data.get('stats'), sort_keys=True)[:2000]}")
+    return 0 if data.get("ok") else 1
+
+
+def cmd_notify(args: argparse.Namespace) -> int:
+    data = status_data()
+    comps = data.get("components", [])
+    ok = sum(1 for c in comps if c["status"] == "ok")
+    warn = sum(1 for c in comps if c["status"] == "warn")
+    missing = sum(1 for c in comps if c["status"] == "missing")
+    summary = f"{ok} ok · {warn} warn · {missing} missing"
+    title = APP
+    message = summary if data["ok"] else "degraded — run `physis-suite status`"
+    if args.json:
+        print(json.dumps({"ok": data["ok"], "summary": summary, "message": message}, indent=2))
+    else:
+        if shutil.which("notify-send"):
+            run(["notify-send", "-a", APP, title, message], 5)
+        else:
+            print(f"{title}: {message}")
+    return 0 if data["ok"] else 1
+
+
+def cmd_components(args: argparse.Namespace) -> int:
+    data = components_data()
+    if args.json:
+        print(json.dumps(envelope(data), indent=2, sort_keys=True))
+    else:
+        print(f"physis-suite bundle — {len(data['components'])} public projects (physis-next excluded)")
+        for c in data["components"]:
+            print(f"  {c['vendor_state']:14} {c['id']:32} {c['license']}")
+            print(f"      {c['purpose']}")
+    return 0
+
+
+def cmd_bundle(args: argparse.Namespace) -> int:
+    bundle = bundle_data()
+    entries = [c for c in bundle.get("components", []) if c.get("vendored")]
+    if not args.fetch and not args.check:
+        print(f"{len(entries)} vendorable component(s).")
+        print(f"fetch them into {DATA_DIR}/vendor with: physis-suite bundle --fetch")
+        for c in entries:
+            print(f"  {c['id']:32} {c['repo']} @ {str(c.get('sha'))[:12]}")
+        return 0
+
+    failures = []
+    for entry in entries:
+        path = os.path.join(DATA_DIR, "vendor", entry["id"])
+        if os.path.isdir(os.path.join(path, ".git")):
+            r = run(["git", "-C", path, "rev-parse", "HEAD"], 5)
+            if r["code"] == 0 and r["stdout"].strip() == entry.get("sha"):
+                print(f"ok       {entry['id']}")
+                continue
+            if args.check:
+                print(f"stale    {entry['id']}")
+                failures.append(entry["id"])
+                continue
+        if args.check:
+            print(f"missing  {entry['id']}")
+            failures.append(entry["id"])
+            continue
+
+        os.makedirs(DATA_DIR, exist_ok=True)
+        print(f"fetch    {entry['id']} <- {entry['repo']}")
+        if os.path.exists(path):
+            import shutil
+
+            shutil.rmtree(path)
+        cloned = run(
+            [
+                "git",
+                "clone",
+                "--depth",
+                "1",
+                "--filter=blob:none",
+                "--sparse",
+                entry["url"],
+                path,
+            ],
+            120,
+        )
+        if cloned["code"] != 0:
+            print(f"  failed: {tail(cloned['stderr'] or cloned['stdout'])}", file=sys.stderr)
+            failures.append(entry["id"])
+            continue
+        paths = entry.get("paths") or ["."]
+        sparse = run(["git", "-C", path, "sparse-checkout", "set", *paths], 30)
+        if sparse["code"] != 0:
+            print(f"  sparse-checkout failed: {tail(sparse['stderr'])}", file=sys.stderr)
+        r = run(["git", "-C", path, "rev-parse", "HEAD"], 10)
+        head = r["stdout"].strip()
+        if head != entry.get("sha"):
+            fetched = run(["git", "-C", path, "fetch", "--depth", "1", "origin", str(entry.get("sha"))], 60)
+            if fetched["code"] == 0:
+                co = run(["git", "-C", path, "checkout", "--detach", "FETCH_HEAD"], 30)
+                head = run(["git", "-C", path, "rev-parse", "HEAD"], 10)["stdout"].strip()
+            if head != entry.get("sha"):
+                print(f"  warning: HEAD {head[:12]} != pinned {str(entry.get('sha'))[:12]}", file=sys.stderr)
+                failures.append(entry["id"])
+        else:
+            print(f"  ok {head[:12]}")
+
+    if args.check:
+        if failures:
+            print(f"\n{len(failures)} problem(s)", file=sys.stderr)
+            return 1
+        print("\nall vendored components match their pinned commits")
+        return 0
+    return 0 if not failures else 1
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    token = args.token
+    token_file = args.token_file
+    if not token and token_file:
+        try:
+            with open(token_file, encoding="utf-8") as fh:
+                token = fh.read().strip()
+        except OSError:
+            token = ""
+    if not token:
+        token = secrets.token_urlsafe(32)
+        if token_file:
+            os.makedirs(os.path.dirname(token_file), exist_ok=True)
+            with open(token_file, "w", encoding="utf-8") as fh:
+                fh.write(token + "\n")
+            os.chmod(token_file, 0o600)
+        if not args.token and not token_file:
+            cfg["bridge"] = {"url": f"http://{'0.0.0.0' if args.lan else args.host}:{args.port}", "token": token}
+            save_config(cfg)
+
+    host = "0.0.0.0" if args.lan else args.host
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "physis-suite/0.1"
+
+        def log_message(self, fmt: str, *log_args) -> None:
+            sys.stderr.write(
+                "%s - %s\n" % (self.address_string(), fmt % log_args)
+            )
+
+        def _send(self, code: int, payload: bytes, ctype: str = "application/json") -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _auth(self, qs: dict) -> bool:
+            supplied = qs.get("token", [None])[0]
+            auth = self.headers.get("Authorization", "")
+            if auth.startswith("Bearer "):
+                supplied = auth[7:]
+            if not supplied:
+                return False
+            a = supplied.encode()
+            b = token.encode()
+            return len(a) == len(b) and secrets.compare_digest(a, b)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            qs = parse_qs(parsed.query)
+            if not self._auth(qs):
+                self._send(
+                    401,
+                    json.dumps(envelope({"ok": False, "detail": "bad or missing token"})).encode(),
+                )
+                return
+            route = parsed.path
+            try:
+                if route == "/":
+                    body = (
+                        "<!doctype html><meta charset='utf-8'><title>physis-suite bridge</title>"
+                        "<h1>physis-suite</h1><p>Read-only JSON bridge. Use /status, /world, /gate, "
+                        "/evidence, /coherence, /replant, /components.</p>"
+                    ).encode()
+                    self._send(200, body, "text/html; charset=utf-8")
+                    return
+                if route == "/status":
+                    data = status_data()
+                elif route == "/world":
+                    data = world_data(
+                        qs.get("path", [load_config().get("world", DEFAULTS["world"])])[0],
+                        float(qs.get("timeout", ["120"])[0]),
+                        qs.get("export", [None])[0],
+                    )
+                elif route == "/gate":
+                    data = gate_data(
+                        qs.get("claims", [load_config().get("claims", DEFAULTS["claims"])])[0],
+                        qs.get("path", [load_config().get("world", DEFAULTS["world"])])[0],
+                        float(qs.get("timeout", ["120"])[0]),
+                    )
+                elif route == "/evidence":
+                    data = evidence_data(
+                        qs.get("path", [load_config().get("world", DEFAULTS["world"])])[0],
+                        int(qs.get("limit", ["200"])[0]),
+                    )
+                elif route == "/coherence":
+                    data = coherence_data(qs.get("url", [None])[0])
+                elif route == "/replant":
+                    data = replant_data(qs.get("store", [None])[0])
+                elif route == "/components":
+                    data = components_data()
+                else:
+                    self._send(404, json.dumps(envelope({"ok": False, "detail": "unknown route"})).encode())
+                    return
+                self._send(200, json.dumps(envelope(data), sort_keys=True).encode())
+            except Exception as exc:  # keep the bridge alive
+                self._send(
+                    500,
+                    json.dumps(
+                        envelope({"ok": False, "detail": str(exc)}, error="internal error")
+                    ).encode(),
+                )
+
+    server = ThreadingHTTPServer((host, args.port), Handler)
+    print(f"{APP} bridge on http://{host}:{args.port}", file=sys.stderr)
+    print(f"token: {token}", file=sys.stderr)
+    print("read-only; Ctrl-C to stop", file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def cmd_bridge_set(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    cfg["bridge"] = {"url": args.url.rstrip("/"), "token": args.token}
+    save_config(cfg)
+    print(f"bridge: {args.url.rstrip('/')}")
+    return 0
+
+
+def cmd_bridge_print(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    bridge = cfg.get("bridge") or {}
+    if args.json:
+        print(json.dumps(bridge, indent=2, sort_keys=True))
+    elif bridge.get("url"):
+        print(f"{bridge['url']} {bridge.get('token', '')}")
+    else:
+        print("no bridge configured", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_bridge_clear(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    cfg["bridge"] = None
+    save_config(cfg)
+    print("bridge cleared")
+    return 0
+
+
+def cmd_install_widgets(args: argparse.Namespace) -> int:
+    src = os.path.join(plugin_dir(), "widgets")
+    dest = expand(args.dest)
+    if not os.path.isdir(src):
+        print(f"widgets dir not found: {src}", file=sys.stderr)
+        return 1
+    os.makedirs(dest, exist_ok=True)
+    count = 0
+    for name in sorted(os.listdir(src)):
+        if not name.endswith(".owl"):
+            continue
+        s = os.path.join(src, name)
+        d = os.path.join(dest, name)
+        if os.path.exists(d) and open(s, "rb").read() == open(d, "rb").read():
+            continue
+        if os.path.exists(d):
+            shutil.copy2(d, d + ".bak")
+        shutil.copy2(s, d)
+        count += 1
+    print(f"installed {count} widget(s) into {dest}")
+    return 0
+
+
+def terminal_for_tui() -> list[str] | None:
+    explicit = os.environ.get("PHYSIS_SUITE_TERMINAL")
+    candidates = [explicit] if explicit else []
+    candidates += ["foot", "ghostty", "alacritty", "kitty", "wezterm", "x-terminal-emulator", "gnome-terminal"]
+    for term in candidates:
+        if not term:
+            continue
+        path = shutil.which(term)
+        if not path:
+            continue
+        if term == "gnome-terminal":
+            return [path, "--", sys.executable, os.path.abspath(__file__), "tui"]
+        return [path, "-e", sys.executable, os.path.abspath(__file__), "tui"]
+    return None
+
+
+def cmd_open_tui(args: argparse.Namespace) -> int:
+    cmd = terminal_for_tui()
+    if not cmd:
+        print("no terminal found; set PHYSIS_SUITE_TERMINAL or run `physis-suite tui`", file=sys.stderr)
+        return 1
+    print(f"opening: {' '.join(cmd)}", file=sys.stderr)
+    try:
+        os.execvp(cmd[0], cmd)
+    except OSError as exc:
+        print(f"failed to open terminal: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def collect_tui(args: argparse.Namespace) -> dict:
+    cfg = load_config()
+    world = cfg.get("world", DEFAULTS["world"])
+    claims = cfg.get("claims", DEFAULTS["claims"])
+    return {
+        "status": status_data(),
+        "world": world_data(world, args.timeout),
+        "evidence": evidence_data(world, 200, args.timeout),
+        "gate": gate_data(claims, world, args.timeout),
+        "coherence": coherence_data(),
+        "replant": replant_data(),
+        "components": components_data(),
+        "ts": now_iso(),
+    }
+
+
+def render_tui(data: dict) -> None:
+    s = data["status"]
+    print(f"physis-suite {VERSION}  ·  {data['ts']}")
+    print(f"{'ok' if s['ok'] else 'degraded'}  ·  {s['component_count']} components")
+    print("-" * 72)
+    for c in s["components"]:
+        print(f"  {c['status']:7} {c['name']:16} {c['detail']}")
+    w = data["world"]
+    print("-" * 72)
+    if w.get("ok"):
+        world = w.get("world") or {}
+        print(f"world  {w['path']}")
+        print(
+            f"  {world.get('files', '?')} files · {world.get('entities', '?')} entities · "
+            f"{world.get('relations', '?')} relations · {world.get('rust_files', '?')} rust"
+        )
+    else:
+        print(f"world  unavailable: {w.get('detail', 'unknown')}")
+    e = data["evidence"]
+    print("-" * 72)
+    if e.get("ok"):
+        print(f"evidence  {e['path']}")
+        print(f"  {e['count']} observations · {e['corrections']} corrections")
+    else:
+        print(f"evidence  unavailable: {e.get('detail', 'unknown')}")
+    g = data["gate"]
+    print("-" * 72)
+    print(f"gate  {g.get('verdict', 'not run')}  ({g.get('claims', 'no claims file')})")
+    c = data["coherence"]
+    print("-" * 72)
+    print(f"coherence  {'ok' if c.get('ok') else 'not configured/reachable'}")
+    r = data["replant"]
+    print("-" * 72)
+    print(f"replant  {'ok' if r.get('ok') else 'unavailable'}")
+    comps = data["components"].get("components", [])
+    vendored = [x for x in comps if x.get("vendored")]
+    state = sum(1 for x in vendored if x.get("vendor_state") == "ok")
+    print("-" * 72)
+    print(f"bundle  {state}/{len(vendored)} vendored ok · `physis-suite components` for the index")
+
+
+def cmd_tui(args: argparse.Namespace) -> int:
+    if args.json:
+        print(json.dumps(collect_tui(args), indent=2, sort_keys=True))
+        return 0
+    if args.watch:
+        try:
+            while True:
+                if sys.stdout.isatty():
+                    sys.stdout.write("\033[2J\033[H")
+                render_tui(collect_tui(args))
+                print("\nCtrl-C to quit")
+                sys.stdout.flush()
+                time.sleep(max(1, args.interval))
+        except KeyboardInterrupt:
+            return 0
+    render_tui(collect_tui(args))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=APP,
+        description="One console for the public Physis projects that are not physis-next.",
+    )
+    parser.add_argument("--version", action="version", version=f"{APP} {VERSION}")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("status", help="component/tool health")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("world", help="Physis Computer world counts")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.add_argument("--open", action="store_true", help="export physis-world.html and open it")
+    p.add_argument("--export", metavar="FILE")
+    p.set_defaults(func=cmd_world)
+
+    p = sub.add_parser("gate", help="run the claims gate")
+    p.add_argument("claims", nargs="?")
+    p.add_argument("--path")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.set_defaults(func=cmd_gate)
+
+    p = sub.add_parser("evidence", help="observation-log summary")
+    p.add_argument("--path")
+    p.add_argument("--limit", type=int, default=200)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--timeout", type=float, default=60.0)
+    p.set_defaults(func=cmd_evidence)
+
+    p = sub.add_parser("coherence", help="coherence snapshot")
+    p.add_argument("--url")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_coherence)
+
+    p = sub.add_parser("replant", help="replay-store stats")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_replant)
+
+    p = sub.add_parser("components", help="bundle manifest and vendor state")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_components)
+
+    p = sub.add_parser("notify", help="send the status summary as a desktop notification")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_notify)
+
+    p = sub.add_parser("bundle", help="fetch/fetch-check the vendored projects")
+    p.add_argument("--fetch", action="store_true")
+    p.add_argument("--check", action="store_true")
+    p.add_argument("--strict", action="store_true")
+    p.set_defaults(func=cmd_bundle)
+
+    p = sub.add_parser("serve", help="read-only HTTP bridge for Omalauncher")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8777)
+    p.add_argument("--lan", action="store_true", help="bind 0.0.0.0 (needs a token)")
+    p.add_argument("--token")
+    p.add_argument("--token-file")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("bridge-set", help="configure the phone/desktop bridge")
+    p.add_argument("url")
+    p.add_argument("token")
+    p.set_defaults(func=cmd_bridge_set)
+
+    p = sub.add_parser("bridge-print", help="print the configured bridge")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_bridge_print)
+
+    p = sub.add_parser("bridge-clear", help="remove the configured bridge")
+    p.set_defaults(func=cmd_bridge_clear)
+
+    p = sub.add_parser("install-widgets", help="copy OWL widgets into a widgets directory")
+    p.add_argument("--dest", default="~/.config/omarchy-widgets")
+    p.set_defaults(func=cmd_install_widgets)
+
+    p = sub.add_parser("open-tui", help="open the dashboard in a terminal")
+    p.set_defaults(func=cmd_open_tui)
+
+    p = sub.add_parser("tui", help="terminal dashboard")
+    p.add_argument("--watch", action="store_true")
+    p.add_argument("--interval", type=float, default=5.0)
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_tui)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        print(f"{APP}: error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

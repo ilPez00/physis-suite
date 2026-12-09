@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.ilpez00.physis",
+  "name": "Physis Suite",
+  "version": "0.1.0",
+  "author": "Giovanni Pezzin",
+  "license": "Apache-2.0",
+  "description": "One console for the public Physis projects that are not physis-next: status, world, gate, evidence, coherence, replant, and the Omalauncher OWL widget pack.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "plugin/BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Physis",
+    "description": "Open the Physis Suite terminal dashboard; right-click for the status summary.",
+    "category": "Apps",
+    "allowMultiple": false,
+    "defaults": {}
+  }
+}

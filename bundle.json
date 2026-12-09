@@ -1,0 +1,260 @@
+{
+  "schemaVersion": 1,
+  "plugin": "physis-suite",
+  "pluginId": "io.github.ilpez00.physis",
+  "excluded": [
+    {
+      "id": "physis-next",
+      "reason": "The active engine (-next), explicitly out of scope for this plugin."
+    },
+    {
+      "id": "physis-engine",
+      "reason": "Repository name for the same active engine; out of scope."
+    }
+  ],
+  "components": [
+    {
+      "id": "physis-evidence",
+      "repo": "ilPez00/physis-evidence",
+      "url": "https://github.com/ilPez00/physis-evidence.git",
+      "sha": "481422f9067070310b3a72057c06079d0d766356",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["README.md", "LICENSE", "crates", "tools", "spec", "demo"],
+      "kind": "core",
+      "purpose": "Append-only observation log, provenance and deterministic replay; the evidence floor under the suite."
+    },
+    {
+      "id": "physis-core",
+      "repo": "ilPez00/physis-core",
+      "url": "https://github.com/ilPez00/physis-core.git",
+      "sha": "ad0d22ec5a1ad47a5ce95baa4a1e314e07aca85a",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["README.md", "LICENSE", "crates"],
+      "kind": "legacy",
+      "purpose": "Frozen research engine (0.1.26). History only; the live core is physis-evidence/physis-next."
+    },
+    {
+      "id": "physis-computer",
+      "repo": "ilPez00/physis-computer",
+      "url": "https://github.com/ilPez00/physis-computer.git",
+      "sha": "75dbae809492e4831666998a5751e940588e57fa",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["README.md", "LICENSE", "BUILD.txt", "SHA256SUMS.txt", "docs"],
+      "kind": "product",
+      "purpose": "The Physis Computer 1.10 product surface: observe, world, export HTML, claims gate. The plugin runs the installed binary; this repo is the audit/source reference."
+    },
+    {
+      "id": "physis-gate",
+      "repo": "ilPez00/physis-gate",
+      "url": "https://github.com/ilPez00/physis-gate.git",
+      "sha": "6349db4b23709e4ef6c72889bc92faf00e4537ab",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["README.md", "LICENSE", "action", "examples"],
+      "kind": "ci",
+      "purpose": "Public GitHub Action for the claims gate; sealed wallet artifact on every verdict, including refusal."
+    },
+    {
+      "id": "physis-psychopomp",
+      "repo": "ilPez00/physis-psychopomp",
+      "url": "https://github.com/ilPez00/physis-psychopomp.git",
+      "sha": "1889c5413062b61a394a207163cfc9d4c0bca2a9",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "research",
+      "purpose": "Temporal reasoning and possible-world verification: provenance-bearing world states, event calculus, falsifiable constraints."
+    },
+    {
+      "id": "physis-relate",
+      "repo": "ilPez00/physis-relate",
+      "url": "https://github.com/ilPez00/physis-relate.git",
+      "sha": "270c553f220b9bed5ae322bb67bda80d78e29be8",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "graph",
+      "purpose": "Import a physis-core scan into a Relate graph, query it, and detect stale files."
+    },
+    {
+      "id": "physis-relate-demo",
+      "repo": "ilPez00/physis-relate-demo",
+      "url": "https://github.com/ilPez00/physis-relate-demo.git",
+      "sha": "d01165dfa9c682458d0db628b70fd5f6ac06f09a",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "demo",
+      "purpose": "Deterministic Cypher/Relate demo world with provenance on every node and edge."
+    },
+    {
+      "id": "physis-world-interface",
+      "repo": "ilPez00/physis-world-interface",
+      "url": "https://github.com/ilPez00/physis-world-interface.git",
+      "sha": "92549fd1d8f6fe8d1104ed5add7be076ae4b1b54",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "web",
+      "purpose": "Static agentic website for structural discovery; the browser surface over an exported world."
+    },
+    {
+      "id": "physis-replant",
+      "repo": "ilPez00/physis-replant",
+      "url": "https://github.com/ilPez00/physis-replant.git",
+      "sha": "5aab0f798c04e595c2e5272b0576574f8d107070",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "runtime",
+      "purpose": "Record a verified tool recipe once, then replay the real actions and checks without another model call."
+    },
+    {
+      "id": "physis-nas",
+      "repo": "ilPez00/physis-nas",
+      "url": "https://github.com/ilPez00/physis-nas.git",
+      "sha": "585805b36f719a23e7d9539812f8e9e6f93f95ce",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "ops",
+      "purpose": "Read-only NAS inventory, change tracking and hash-sealed evidence packets using the physis CLI."
+    },
+    {
+      "id": "physis-ugreen",
+      "repo": "ilPez00/physis-ugreen",
+      "url": "https://github.com/ilPez00/physis-ugreen.git",
+      "sha": "f3970328a367d6cbee478ffa142c9df7179baf80",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "skill",
+      "purpose": "UGREEN hackathon skill: a casefile that keeps supported, conflicting and not-established claims apart."
+    },
+    {
+      "id": "physis-skill",
+      "repo": "ilPez00/physis-skill",
+      "url": "https://github.com/ilPez00/physis-skill.git",
+      "sha": "db5f702ce510328f4a5718f252e0c139669d2ae1",
+      "license": "Apache-2.0",
+      "vendored": true,
+      "paths": ["."],
+      "kind": "skill",
+      "purpose": "Agent skill for checking claims before making them, with the physis-core engine that records them."
+    },
+    {
+      "id": "hermes-physis",
+      "repo": "ilPez00/hermes-physis",
+      "url": "https://github.com/ilPez00/hermes-physis.git",
+      "sha": "85eb19fa0c4e5493dce42446f6009c21fb55c22f",
+      "license": "MIT",
+      "vendored": true,
+      "paths": ["README.md", "LICENSE", "hermes_physis", "pyproject.toml"],
+      "kind": "plugin",
+      "purpose": "Hermes Agent plugin: offline semiotic grid, evidence context and verified tool replay."
+    },
+    {
+      "id": "physis-machine-template",
+      "repo": "ilPez00/physis-machine-template",
+      "url": "https://github.com/ilPez00/physis-machine-template.git",
+      "sha": "6f689878cb2be4a674d5a0ad2555c0128ddd10af",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Shared scaffold for the philosophical machines (stdlib-only, fail-soft bridge to the coherence graph)."
+    },
+    {
+      "id": "physis-kairos",
+      "repo": "ilPez00/physis-kairos",
+      "url": "https://github.com/ilPez00/physis-kairos.git",
+      "sha": "c489a061d851215ff0072fc31a7750553f7e15d9",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Temporal machine: events to rhythms, registered into the shared coherence graph."
+    },
+    {
+      "id": "physis-euclid",
+      "repo": "ilPez00/physis-euclid",
+      "url": "https://github.com/ilPez00/physis-euclid.git",
+      "sha": "21453de267440336529f248bdbbb8a5043b071ab",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Philosophical machine: geometric intellection."
+    },
+    {
+      "id": "physis-empedocles",
+      "repo": "ilPez00/physis-empedocles",
+      "url": "https://github.com/ilPez00/physis-empedocles.git",
+      "sha": "ea638de09e2fb5d8ce4f9356d2110ae59e59883a",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Philosophical machine: the four elements and anomaly."
+    },
+    {
+      "id": "physis-nous",
+      "repo": "ilPez00/physis-nous",
+      "url": "https://github.com/ilPez00/physis-nous.git",
+      "sha": "3a15390eb83db2225836286107eeb9dc016fc484",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Philosophical machine: nous."
+    },
+    {
+      "id": "physis-logos",
+      "repo": "ilPez00/physis-logos",
+      "url": "https://github.com/ilPez00/physis-logos.git",
+      "sha": "993ca747b0884da9e90beaeabcbaf5b7fdc2e3a1",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Philosophical machine: logos."
+    },
+    {
+      "id": "physis-pythagoras",
+      "repo": "ilPez00/physis-pythagoras",
+      "url": "https://github.com/ilPez00/physis-pythagoras.git",
+      "sha": "306dcdcb41be8ae4257008f3b1b3ad049186d764",
+      "license": "not stated",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Philosophical machine: pythagoras."
+    },
+    {
+      "id": "openplanter-4physis",
+      "repo": "ilPez00/OpenPlanter-4physis",
+      "url": "https://github.com/ilPez00/OpenPlanter-4physis.git",
+      "sha": "479773babed3f98990772be5c212f529efd5d396",
+      "license": "not stated in fork",
+      "vendored": false,
+      "paths": [],
+      "kind": "research",
+      "purpose": "Fork of OpenPlanter, a recursive-language-model investigation agent. Included as a physis-adjacent public project, not as part of the engine."
+    },
+    {
+      "id": "physis-os",
+      "repo": "local:physis-os",
+      "url": "local",
+      "sha": "local-only",
+      "license": "not public",
+      "vendored": false,
+      "paths": [],
+      "kind": "local",
+      "purpose": "Local-only OS/appliance workspace at ~/dev/physis-os; not a public repository, so it is listed but never fetched."
+    }
+  ],
+  "notes": "Pinned to the default-branch HEAD visible on 2026-12-09. The plugin does not rebuild or redistribute physis-next. Vendoring is opt-in (`physis-suite bundle --fetch`); the manifest alone is the auditable index."
+}

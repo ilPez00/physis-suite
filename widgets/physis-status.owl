@@ -1,0 +1,40 @@
+widget "physis-status" {
+  meta {
+    description: "Physis Suite health: the public non-next projects and the tools they need."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "system"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x3
+
+  source st = cmd("physis-suite status --json") json timeout 20s every 60s
+  let s = st && st.data ? st.data : null
+  let bad = s ? s.components.filter(c => c.status != "ok") : []
+  let missing = s ? s.components.filter(c => c.status == "missing") : []
+
+  Column {
+    gap: 4
+    Text { text: "Physis Suite"; style: title }
+    Text {
+      text: s ? (s.ok ? "healthy" : "degraded") : "loading"
+      color: !s ? muted : (s.ok ? green : red)
+      style: body
+    }
+    Text {
+      text: s ? count(s.components) + " components" : "checking tools"
+      style: small
+      color: muted
+    }
+    if (bad.length > 0) {
+      Text {
+        text: missing.length > 0
+          ? missing.map(c => c.name).join(", ") + " missing"
+          : bad.map(c => c.name).join(", ")
+        color: missing.length > 0 ? red : yellow
+        style: small
+        maxLines: 3
+      }
+    }
+  }
+}

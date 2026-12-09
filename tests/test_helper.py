@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Tests for physis-suite. Run: python3 -m unittest discover -s tests -v"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HELPER = ROOT / "bin" / "physis-suite"
+
+
+class HelperTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.env = os.environ.copy()
+        self.env["PHYSIS_SUITE_CONFIG_DIR"] = str(Path(self.tmp.name) / "config")
+        self.env["PHYSIS_SUITE_DATA_DIR"] = str(Path(self.tmp.name) / "data")
+        self.env["PHYSIS_SUITE_CACHE_DIR"] = str(Path(self.tmp.name) / "cache")
+        self.env["PHYSIS_SUITE_PLUGIN_DIR"] = str(ROOT)
+
+    def run_helper(self, *args, timeout=60):
+        return subprocess.run(
+            [sys.executable, str(HELPER), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=self.env,
+        )
+
+    def make_repo(self):
+        repo = Path(self.tmp.name) / "repo"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "a.rs").write_text("pub fn alpha(x: i32) -> i32 { x + 1 }\n\npub fn beta(x: i32) -> i32 { alpha(x) * 2 }\n")
+        (repo / "src" / "b.py").write_text("def gamma(x):\n    return x + 1\n\ndef delta(x):\n    return gamma(x) * 2\n")
+        (repo / "README.md").write_text("# fixture\n")
+        return repo
+
+
+class TestHelper(HelperTestCase):
+    def test_status_json(self):
+        r = self.run_helper("status", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(set(data), {"ok", "data", "error", "generated_at"})
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["data"]["ok"])
+        names = {c["name"]: c for c in data["data"]["components"]}
+        self.assertIn("physis", names)
+        self.assertIn("vendor", names)
+        self.assertIn("coherence", names)
+
+    def test_world_counts(self):
+        repo = self.make_repo()
+        r = self.run_helper("world", str(repo), "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["data"]["ok"])
+        self.assertGreaterEqual(data["data"]["world"]["files"], 3)
+        self.assertGreater(data["data"]["world"]["entities"], 0)
+
+    def test_gate_missing_claims(self):
+        repo = self.make_repo()
+        r = self.run_helper("gate", str(Path(self.tmp.name) / "nope.txt"), "--path", str(repo), "--json")
+        self.assertEqual(r.returncode, 1)
+        data = json.loads(r.stdout)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["data"]["verdict"], "invalid")
+
+    def test_evidence_after_world(self):
+        repo = self.make_repo()
+        w = self.run_helper("world", str(repo), "--json")
+        self.assertEqual(w.returncode, 0, w.stderr)
+        e = self.run_helper("evidence", "--path", str(repo), "--json")
+        self.assertEqual(e.returncode, 0, e.stderr)
+        data = json.loads(e.stdout)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["data"]["ok"])
+        self.assertGreaterEqual(data["data"]["count"], 1)
+
+    def test_bundle_plan(self):
+        r = self.run_helper("bundle")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("vendorable", r.stdout)
+
+    def test_bundle_check_missing_is_failure(self):
+        r = self.run_helper("bundle", "--check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("missing", r.stderr + r.stdout)
+
+    def test_install_widgets(self):
+        r = self.run_helper("install-widgets", "--dest", str(Path(self.tmp.name) / "widgets"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        files = list((Path(self.tmp.name) / "widgets").glob("*.owl"))
+        self.assertEqual(len(files), 7)
+        r2 = self.run_helper("install-widgets", "--dest", str(Path(self.tmp.name) / "widgets"))
+        self.assertIn("installed 0", r2.stdout)
+
+
+class TestBridge(HelperTestCase):
+    def free_port(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
+
+    def test_bridge_auth_and_routes(self):
+        repo = self.make_repo()
+        port = self.free_port()
+        p = subprocess.Popen(
+            [sys.executable, str(HELPER), "serve", "--host", "127.0.0.1", "--port", str(port), "--token", "test-token"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self.env,
+        )
+        self.addCleanup(lambda: p.terminate())
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/status", timeout=1
+                ) as r:
+                    if r.status == 200:
+                        break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 401:
+                    break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            p.kill()
+            self.fail("bridge did not start")
+
+        def get(path, token=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+            if token:
+                req.add_header("Authorization", "Bearer " + token)
+            return urllib.request.urlopen(req, timeout=10)
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            get("/status")
+        self.assertEqual(ctx.exception.code, 401)
+
+        with get("/status", "test-token") as r:
+            status = json.loads(r.read())
+        self.assertTrue(status["ok"])
+
+        with get(f"/world?path={repo}", "test-token") as r:
+            world = json.loads(r.read())
+        self.assertTrue(world["ok"])
+        self.assertTrue(world["data"]["ok"])
+        self.assertGreaterEqual(world["data"]["world"]["files"], 3)
+
+        with get(f"/evidence?path={repo}", "test-token") as r:
+            ev = json.loads(r.read())
+        self.assertTrue(ev["ok"])
+        self.assertTrue(ev["data"]["ok"])
+
+
+class TestInstall(HelperTestCase):
+    def test_install_desktop_idempotent(self):
+        home = Path(self.tmp.name) / "home"
+        home.mkdir()
+        env = self.env.copy()
+        env.update(
+            {
+                "HOME": str(home),
+                "BIN_DIR": str(home / ".local/bin"),
+                "CONFIG_DIR": str(home / ".config/physis-suite"),
+                "WIDGETS_DIR": str(home / ".config/omarchy-widgets"),
+            }
+        )
+        r = subprocess.run(
+            ["bash", str(ROOT / "bin/install.sh")],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.access(home / ".local/bin/physis-suite", os.X_OK))
+        self.assertEqual(len(list((home / ".config/omarchy-widgets").glob("*.owl"))), 7)
+        cfg = json.loads((home / ".config/physis-suite/config.json").read_text())
+        self.assertEqual(cfg["plugin_dir"], str(ROOT))
+
+        r2 = subprocess.run(
+            ["bash", str(ROOT / "bin/install.sh")],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("helper: unchanged", r2.stdout)
+        self.assertIn("installed 0", r2.stdout)
+
+    def test_install_phone_bridge_config(self):
+        home = Path(self.tmp.name) / "phone-home"
+        home.mkdir()
+        env = self.env.copy()
+        env.update(
+            {
+                "HOME": str(home),
+                "BIN_DIR": str(home / ".local/bin"),
+                "CONFIG_DIR": str(home / ".config/physis-suite"),
+                "WIDGETS_DIR": str(home / ".config/omarchy-widgets"),
+                "PLUGIN_DIR": str(ROOT),
+            }
+        )
+        r = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "bin/install-phone.sh"),
+                "--url",
+                "http://127.0.0.1:8777",
+                "--token",
+                "test-token",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = json.loads((home / ".config/physis-suite/config.json").read_text())
+        self.assertEqual(cfg["bridge"], {"url": "http://127.0.0.1:8777", "token": "test-token"})
+        self.assertEqual(len(list((home / ".config/omarchy-widgets").glob("*.owl"))), 7)
+
+
+class TestFiles(unittest.TestCase):
+    def test_manifest(self):
+        manifest = json.loads((ROOT / "manifest.json").read_text())
+        self.assertEqual(manifest["schemaVersion"], 1)
+        self.assertTrue(manifest["id"].startswith("io.github.ilpez00."))
+        self.assertIn("bar-widget", manifest["kinds"])
+        entry = manifest["entryPoints"]["barWidget"]
+        self.assertTrue((ROOT / entry).is_file())
+        bw = manifest["barWidget"]
+        for key in ("displayName", "description", "category"):
+            self.assertTrue(bw.get(key))
+
+    def test_widgets_basic(self):
+        widgets = sorted((ROOT / "widgets").glob("*.owl"))
+        self.assertEqual(len(widgets), 7)
+        for path in widgets:
+            text = path.read_text()
+            self.assertIn('widget "', text)
+            self.assertIn("meta {", text)
+            self.assertIn("version:", text)
+            self.assertIn('license: "Apache-2.0"', text)
+            self.assertIn("requires { pacman: [\"python3\"] }", text)
+            self.assertIn("physis-suite", text)
+            for bad in ("eval(", "base64 -d", "curl | sh"):
+                self.assertNotIn(bad, text)
+            self.assertIn(".data", text)
+        status = (ROOT / "widgets" / "physis-status.owl").read_text()
+        world = (ROOT / "widgets" / "physis-world.owl").read_text()
+        self.assertIn("st.data", status)
+        self.assertIn("w.data.world", world)
+
+    def test_qml_basics(self):
+        qml = (ROOT / "plugin" / "BarWidget.qml").read_text()
+        self.assertIn("import QtQuick", qml)
+        self.assertIn("BarWidget {", qml)
+        self.assertIn('moduleName: "io.github.ilpez00.physis"', qml)
+        self.assertIn("physis-suite open-tui", qml)
+        self.assertIn("physis-suite notify", qml)
+
+    def test_python_syntax(self):
+        subprocess.run([sys.executable, "-m", "py_compile", str(HELPER)], check=True)
+
+    def test_bash_syntax(self):
+        for script in ("bin/install.sh", "bin/install-phone.sh"):
+            r = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

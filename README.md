@@ -1,0 +1,160 @@
+# Physis Suite
+
+One helper, two frontends: an Omarchy Quickshell bar plugin and a pack of
+OWL widgets for Olauncher, on Android.
+
+Physis Suite bundles the audit index of the public Physis projects **except**
+`physis-next` (and the same engine repo `physis-engine`). It does not rebuild
+or redistribute the active engine. The Physis CLI computes on the desktop; the
+phone reads the same data through a read-only LAN bridge.
+
+## Architecture
+
+```
+Omarchy desktop                       Omalauncher (Android)
+-------------------                  ----------------------
+Quickshell bar widget  --->  physis-suite  <---  OWL widgets (7)
+manifest.json + BarWidget.qml  helper CLI        status/world/gate/evidence/
+     |                       |                   coherence/replay/bundle
+     |                       | bridge (HTTP, Bearer token, read-only)
+     +-- physis CLI 1.9.1 ---+----------------------------+
+                            (~/.local/bin/physis-suite)
+```
+
+The helper is Python 3 standard library only, so it runs on the desktop and
+inside Omalauncher's proot Linux. The desktop computes; the phone does not run
+the Physis engine (prebuilt releases are linux-x86_64, Omalauncher is arm64).
+
+The JSON envelope is the contract for both frontends and the bridge:
+
+```json
+{
+  "ok": true,
+  "data": { "...": "command-specific" },
+  "error": null,
+  "generated_at": "2026-12-09T21:00:00Z"
+}
+```
+
+## Install on Omarchy
+
+```sh
+git clone <this-repo> ~/physis-suite
+cd ~/physis-suite
+./bin/install.sh
+```
+
+Or, after `omarchy plugin add <this-repo> --enable`, run the copy's installer:
+
+```sh
+~/.config/omarchy/plugins/io.github.ilpez00.physis/bin/install.sh
+```
+
+Then reload the bar (or log out/in) so the plugin's `BarWidget.qml` registers.
+The bar widget: left click opens the terminal dashboard (`physis-suite open-tui`),
+right click sends a status notification.
+
+Optional LAN bridge for the phone:
+
+```sh
+./bin/install.sh --bridge
+systemctl --user status physis-suite-bridge.service
+```
+
+This installs a user service on `0.0.0.0:8777` with a generated token in
+`~/.config/physis-suite/token` (mode 0600). It is read-only: `/status`,
+`/world`, `/gate`, `/evidence`, `/coherence`, `/replant`, `/components`.
+
+## Install on Olauncher (Android)
+
+1. Copy the whole repository into Omalauncher's Linux home (for example
+   `~/physis-suite`). The phone needs `bundle.json` for the bundle widget and
+   the helper for the other widgets.
+2. In Omalauncher's Linux terminal:
+
+   ```sh
+   cd ~/physis-suite
+   ./bin/install-phone.sh \
+     --url http://<desktop-lan-ip>:8777 \
+     --token "$(cat ~/.config/physis-suite/token)"   # on the desktop
+   ```
+
+   Without `--url/--token`, run `physis-suite bridge-set http://<ip>:8777 <token>`
+   later. `install-phone.sh` installs the helper and the same OWL widgets under
+   `~/.config/omarchy-widgets` and writes `~/.config/physis-suite/config.json`.
+3. If the desktop is asleep/off, widgets show `unavailable`; they never hang
+   silently (source timeouts are bounded).
+
+The phone config is separate; it never contains a token in the widget files.
+
+## Commands
+
+```sh
+physis-suite status --json          # envelope: components and tool health
+physis-suite world PATH --json      # world counts; --export FILE; --open HTML
+physis-suite gate CLAIMS --json     # verified/refuted/invalid verdict
+physis-suite evidence --json        # observation count and corrections
+physis-suite coherence --json       # optional shared graph reachability
+physis-suite replant --json         # optional replay-store stats
+physis-suite components --json      # the pinned bundle index
+physis-suite bundle [--fetch|--check]
+physis-suite bridge-set URL TOKEN
+physis-suite bridge-print
+physis-suite bridge-clear
+physis-suite install-widgets [--dest DIR]
+physis-suite open-tui
+physis-suite tui
+physis-suite notify
+```
+
+`world` writes `physis-world.html` next to the path by default; `--export FILE`
+chooses the file. The bridge and the widgets use the same envelope.
+
+## Bundle
+
+`bundle.json` pins 13 vendorable public projects (Apache-2.0 except
+`hermes-physis`, MIT) and lists 9 reference/local-only entries. Licenses that
+are not stated are never guessed and are never vendored. `physis-os` is a
+local-only workspace, not a public repo.
+
+```sh
+physis-suite bundle --fetch    # clone pinned entries at their SHAs
+physis-suite bundle --check    # verify vendored state; exits 1 if incomplete
+```
+
+Fetching writes under `~/.local/share/physis-suite/vendor` and can be large;
+do it on a machine with free disk and memory. It has not been run in this
+build.
+
+## License and third-party notice
+
+- This plugin: Apache-2.0. See `LICENSE` and `NOTICE`.
+- Third-party projects: see `docs/components.md` and `bundle.json` for the
+  pinned license per project. Vendored copies keep their upstream licenses.
+- No license is claimed for a project that does not state one.
+
+## Tested vs not tested
+
+Tested on this machine (13 unit/integration tests):
+
+- helper JSON envelope (`ok`/`data`/`error`/`generated_at`) and exit codes;
+- world counts, gate missing-claims mapping, evidence after world;
+- bridge: 401 without token, 200 with token, `/world` and `/evidence` routes;
+- idempotent widget install (reports `installed 0` on rerun);
+- `install.sh`/`install-phone.sh` in a throwaway `HOME`, including bridge config;
+- manifest, QML and OWL structural checks, `bash -n`, `py_compile`.
+
+Not verified here (say so, do not claim):
+
+- QML in a live Omarchy/Quickshell session. `qmlling` is not installed on this
+  host, and the host is niri/DMS rather than Omarchy. The QML is written against
+  the first-party `omarchy.weather` plugin shape, but registration/click behavior
+  is unproven.
+- OWL in the official Olauncher runtime. No Java/OWL checker is available here.
+  The files follow the documented `widget`/`meta`/`source`/`cmd`/`json`/`Text`
+  subset; the official checker has not run.
+- `install.sh --bridge` and the systemd user unit on a real Omarchy session.
+- `bundle --fetch` / `bundle --check` against the pinned SHAs.
+- The phone path inside Olauncher (proot) and its bridge.
+
+Run `python3 -m unittest discover -s tests -v` after changes.

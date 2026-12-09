@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+vendor/
+config.json
+token
+*.tmp
+.DS_Store

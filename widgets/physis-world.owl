@@ -1,0 +1,34 @@
+widget "physis-world" {
+  meta {
+    description: "World counts for the configured Physis tree; tap exports and opens the HTML map."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "dev"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x2
+
+  source w = cmd("physis-suite world --json") json timeout 180s every 5m
+  let world = w && w.ok && w.data ? w.data.world : null
+
+  Column {
+    gap: 4
+    Text { text: "World"; style: title }
+    Text {
+      text: world
+        ? world.files + " files · " + world.entities + " entities · " + world.relations + " relations"
+        : (w ? "world unavailable" : "loading")
+      color: world ? foreground : red
+      style: body
+      maxLines: 3
+    }
+    Text {
+      text: w && w.ok && w.data ? w.data.path : "tap to run / open"
+      color: muted
+      style: small
+      maxLines: 2
+    }
+  }
+
+  onTap: terminal("physis-suite world --open")
+}

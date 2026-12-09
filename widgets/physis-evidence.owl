@@ -1,0 +1,29 @@
+widget "physis-evidence" {
+  meta {
+    description: "Observation-log size and correction count for the configured tree."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "system"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x2
+
+  source e = cmd("physis-suite evidence --json") json timeout 120s every 5m
+  let ed = e && e.data ? e.data : null
+
+  Column {
+    gap: 4
+    Text { text: "Evidence"; style: title }
+    Text {
+      text: e && e.ok && ed ? ed.count + " observations · " + ed.corrections + " corrections" : "evidence unavailable"
+      color: e && e.ok && ed ? foreground : red
+      style: body
+    }
+    Text {
+      text: e && e.ok && ed ? ed.path : "physis history read-only"
+      color: muted
+      style: small
+      maxLines: 2
+    }
+  }
+}

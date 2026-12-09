@@ -1,0 +1,30 @@
+widget "physis-gate" {
+  meta {
+    description: "Claims-gate verdict for the configured claims file and world."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "dev"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x2
+
+  source g = cmd("physis-suite gate --json") json timeout 180s every 10m
+  let gd = g && g.data ? g.data : null
+  let verdict = gd && gd.verdict ? gd.verdict : "unknown"
+
+  Column {
+    gap: 4
+    Text { text: "Claims gate"; style: title }
+    Text {
+      text: g && g.ok && gd ? "claims verified" : "gate: " + verdict
+      color: g && g.ok && gd ? green : (verdict == "invalid" ? muted : red)
+      style: body
+    }
+    Text {
+      text: g && g.ok && gd ? gd.claims : (gd && gd.detail ? gd.detail : "no claims file configured")
+      color: muted
+      style: small
+      maxLines: 2
+    }
+  }
+}

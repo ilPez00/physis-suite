@@ -1,0 +1,14 @@
+Physis Suite
+Copyright (c) 2026 Giovanni Antonio Pezzin
+
+This plugin (manifest.json, plugin/BarWidget.qml, widgets/, bin/physis-suite,
+installers and tests) is licensed under the Apache License, Version 2.0; see
+LICENSE.
+
+Third-party components are not vendored by default. They are listed in
+bundle.json with their own licenses and pinned commits. If you run
+`physis-suite bundle --fetch`, the cloned copies keep their upstream licenses
+and notices; those apply to the vendored copies only.
+
+No license is guessed for a project whose license is not stated in its
+repository. Those entries are listed as reference-only and are never vendored.

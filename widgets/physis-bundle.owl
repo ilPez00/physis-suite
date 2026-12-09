@@ -1,0 +1,31 @@
+widget "physis-bundle" {
+  meta {
+    description: "How many of the pinned public non-next projects are vendored at their pinned commits."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "dev"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x2
+
+  source b = cmd("physis-suite components --json") json timeout 30s every 10m
+  let bd = b && b.data ? b.data : null
+  let vendored = bd ? bd.components.filter(c => c.vendored) : []
+  let ok = bd ? vendored.filter(c => c.vendor_state == "ok") : []
+
+  Column {
+    gap: 4
+    Text { text: "Bundle"; style: title }
+    Text {
+      text: bd ? ok.length + "/" + vendored.length + " vendored" : "bundle unavailable"
+      color: b && bd && vendored.length > 0 && ok.length == vendored.length ? green : yellow
+      style: body
+    }
+    Text {
+      text: bd ? "physis-suite bundle --fetch to fetch the rest" : "run physis-suite components"
+      color: muted
+      style: small
+      maxLines: 2
+    }
+  }
+}

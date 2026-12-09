@@ -1,0 +1,12 @@
+[Unit]
+Description=Physis Suite read-only LAN bridge
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/physis-suite serve --lan --port 8777 --token-file %h/.config/physis-suite/token
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

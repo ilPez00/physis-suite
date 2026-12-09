@@ -1,0 +1,30 @@
+widget "physis-coherence" {
+  meta {
+    description: "Whether the shared coherence graph is reachable, and its snapshot."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "system"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x2
+
+  source c = cmd("physis-suite coherence --json") json timeout 20s every 5m
+  let cd = c && c.data ? c.data : null
+
+  Column {
+    gap: 4
+    Text { text: "Coherence"; style: title }
+    Text {
+      text: c && c.ok && cd ? "graph reachable" : (cd && cd.detail ? cd.detail : "not configured")
+      color: c && c.ok && cd ? green : muted
+      style: body
+      maxLines: 2
+    }
+    Text {
+      text: c && c.ok && cd && cd.snapshot ? "snapshot available" : "set coherence-url in config"
+      color: muted
+      style: small
+      maxLines: 2
+    }
+  }
+}

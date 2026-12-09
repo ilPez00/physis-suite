@@ -1,0 +1,29 @@
+widget "physis-replant" {
+  meta {
+    description: "Replay-store stats when the physis-replant CLI is installed."
+    version: "0.1.0"
+    license: "Apache-2.0"
+    category: "dev"
+  }
+  requires { pacman: ["python3"] }
+  size: 4x2
+
+  source r = cmd("physis-suite replant --json") json timeout 30s every 10m
+  let rd = r && r.data ? r.data : null
+
+  Column {
+    gap: 4
+    Text { text: "Replay"; style: title }
+    Text {
+      text: r && r.ok && rd ? "store ok" : "replay unavailable"
+      color: r && r.ok && rd ? green : muted
+      style: body
+    }
+    Text {
+      text: r && r.ok && rd ? rd.store : (rd && rd.detail ? rd.detail : "source: ilPez00/physis-replant")
+      color: muted
+      style: small
+      maxLines: 3
+    }
+  }
+}
