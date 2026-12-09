@@ -601,6 +601,10 @@ def cmd_components(args: argparse.Namespace) -> int:
     return 0
 
 
+def missing_paths(path: str, paths: list[str]) -> list[str]:
+    return [p for p in (paths or ["."]) if not os.path.exists(os.path.join(path, p))]
+
+
 def cmd_bundle(args: argparse.Namespace) -> int:
     bundle = bundle_data()
     entries = [c for c in bundle.get("components", []) if c.get("vendored")]
@@ -640,8 +644,6 @@ def cmd_bundle(args: argparse.Namespace) -> int:
                 "clone",
                 "--depth",
                 "1",
-                "--filter=blob:none",
-                "--sparse",
                 entry["url"],
                 path,
             ],
@@ -651,28 +653,34 @@ def cmd_bundle(args: argparse.Namespace) -> int:
             print(f"  failed: {tail(cloned['stderr'] or cloned['stdout'])}", file=sys.stderr)
             failures.append(entry["id"])
             continue
-        paths = entry.get("paths") or ["."]
-        sparse = run(["git", "-C", path, "sparse-checkout", "set", *paths], 30)
-        if sparse["code"] != 0:
-            print(f"  sparse-checkout failed: {tail(sparse['stderr'])}", file=sys.stderr)
+        # Full tree at depth 1. bundle.json paths are documentation, not a
+        # sparse filter: cone-mode sparse-checkout cannot check out root files
+        # such as README.md, and a partial tree would make the vendored copy
+        # misleading while still reporting the right HEAD.
         r = run(["git", "-C", path, "rev-parse", "HEAD"], 10)
         head = r["stdout"].strip()
         if head != entry.get("sha"):
             fetched = run(["git", "-C", path, "fetch", "--depth", "1", "origin", str(entry.get("sha"))], 60)
             if fetched["code"] == 0:
-                co = run(["git", "-C", path, "checkout", "--detach", "FETCH_HEAD"], 30)
+                run(["git", "-C", path, "checkout", "--detach", "FETCH_HEAD"], 30)
                 head = run(["git", "-C", path, "rev-parse", "HEAD"], 10)["stdout"].strip()
             if head != entry.get("sha"):
                 print(f"  warning: HEAD {head[:12]} != pinned {str(entry.get('sha'))[:12]}", file=sys.stderr)
                 failures.append(entry["id"])
-        else:
-            print(f"  ok {head[:12]}")
+                continue
+        print(f"  ok {head[:12]}")
+
+        missing = missing_paths(path, entry.get("paths") or ["."])
+        if missing:
+            print(f"  missing paths: {', '.join(missing)}", file=sys.stderr)
+            failures.append(entry["id"])
+            continue
 
     if args.check:
         if failures:
             print(f"\n{len(failures)} problem(s)", file=sys.stderr)
             return 1
-        print("\nall vendored components match their pinned commits")
+        print("\nall vendored components match pinned commits and paths")
         return 0
     return 0 if not failures else 1
 

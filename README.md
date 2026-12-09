@@ -124,8 +124,11 @@ physis-suite bundle --check    # verify vendored state; exits 1 if incomplete
 ```
 
 Fetching writes under `~/.local/share/physis-suite/vendor` and can be large;
-do it on a machine with free disk and memory. It has not been run in this
-build.
+set `PHYSIS_SUITE_DATA_DIR` to put it on external media (for example a USB
+disk). Verified on 2026-12-09: all 13 vendored entries were fetched as full
+depth-1 trees at their pinned SHAs, and `bundle --check` passes both commits
+and declared paths. Full trees are used because cone-mode sparse-checkout
+cannot check out root files such as `README.md`.
 
 ## License and third-party notice
 
@@ -143,6 +146,8 @@ Tested on this machine (15 unit/integration tests):
 - bridge: 401 without token, 200 with token, `/world` and `/evidence` routes;
 - idempotent widget install (reports `installed 0` on rerun);
 - `install.sh`/`install-phone.sh` in a throwaway `HOME`, including bridge config;
+- `bundle --fetch`/`--check` for all 13 vendored entries into an external data
+  directory: full depth-1 trees, pinned SHAs, all declared paths present;
 - manifest, QML and OWL structural checks, `bash -n`, `py_compile`.
 
 Not verified here (say so, do not claim):
@@ -155,7 +160,6 @@ Not verified here (say so, do not claim):
   The files follow the documented `widget`/`meta`/`source`/`cmd`/`json`/`Text`
   subset; the official checker has not run.
 - `install.sh --bridge` and the systemd user unit on a real Omarchy session.
-- `bundle --fetch` / `bundle --check` against the pinned SHAs.
 - The phone path inside Olauncher (proot) and its bridge.
 
 Run `python3 -m unittest discover -s tests -v` after changes.

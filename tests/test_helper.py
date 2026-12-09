@@ -295,6 +295,9 @@ class TestFiles(unittest.TestCase):
 
     def test_python_syntax(self):
         subprocess.run([sys.executable, "-m", "py_compile", str(HELPER)], check=True)
+        src = HELPER.read_text()
+        self.assertNotIn("--filter=blob:none", src)
+        self.assertNotIn("sparse-checkout set", src)
 
     def test_bash_syntax(self):
         for script in ("bin/install.sh", "bin/install-phone.sh"):

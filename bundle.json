@@ -31,7 +31,7 @@
       "sha": "ad0d22ec5a1ad47a5ce95baa4a1e314e07aca85a",
       "license": "Apache-2.0",
       "vendored": true,
-      "paths": ["README.md", "LICENSE", "crates"],
+      "paths": ["README.md", "LICENSE", "docs", "examples", "research"],
       "kind": "legacy",
       "purpose": "Frozen research engine (0.1.26). History only; the live core is physis-evidence/physis-next."
     },
@@ -53,7 +53,7 @@
       "sha": "6349db4b23709e4ef6c72889bc92faf00e4537ab",
       "license": "Apache-2.0",
       "vendored": true,
-      "paths": ["README.md", "LICENSE", "action", "examples"],
+      "paths": ["README.md", "LICENSE", "action.yml", "examples"],
       "kind": "ci",
       "purpose": "Public GitHub Action for the claims gate; sealed wallet artifact on every verdict, including refusal."
     },
@@ -152,7 +152,7 @@
       "sha": "85eb19fa0c4e5493dce42446f6009c21fb55c22f",
       "license": "MIT",
       "vendored": true,
-      "paths": ["README.md", "LICENSE", "hermes_physis", "pyproject.toml"],
+      "paths": ["README.md", "LICENSE", "plugin.yaml", "engine.py", "schemas.py", "tools.py"],
       "kind": "plugin",
       "purpose": "Hermes Agent plugin: offline semiotic grid, evidence context and verified tool replay."
     },
