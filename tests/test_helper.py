@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -125,7 +126,16 @@ class TestBridge(HelperTestCase):
             text=True,
             env=self.env,
         )
-        self.addCleanup(lambda: p.terminate())
+        def stop_bridge(proc):
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+        self.addCleanup(stop_bridge, p)
+
         deadline = time.time() + 10
         while time.time() < deadline:
             try:
@@ -152,6 +162,9 @@ class TestBridge(HelperTestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             get("/status")
         self.assertEqual(ctx.exception.code, 401)
+        denied = json.loads(ctx.exception.read())
+        self.assertEqual(set(denied), {"ok", "data", "error", "generated_at"})
+        self.assertFalse(denied["ok"])
 
         with get("/status", "test-token") as r:
             status = json.loads(r.read())
@@ -194,6 +207,7 @@ class TestInstall(HelperTestCase):
         self.assertEqual(len(list((home / ".config/omarchy-widgets").glob("*.owl"))), 7)
         cfg = json.loads((home / ".config/physis-suite/config.json").read_text())
         self.assertEqual(cfg["plugin_dir"], str(ROOT))
+        self.assertEqual(stat.S_IMODE((home / ".config/physis-suite/config.json").stat().st_mode), 0o600)
 
         r2 = subprocess.run(
             ["bash", str(ROOT / "bin/install.sh")],
@@ -236,6 +250,7 @@ class TestInstall(HelperTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         cfg = json.loads((home / ".config/physis-suite/config.json").read_text())
         self.assertEqual(cfg["bridge"], {"url": "http://127.0.0.1:8777", "token": "test-token"})
+        self.assertEqual(stat.S_IMODE((home / ".config/physis-suite/config.json").stat().st_mode), 0o600)
         self.assertEqual(len(list((home / ".config/omarchy-widgets").glob("*.owl"))), 7)
 
 
