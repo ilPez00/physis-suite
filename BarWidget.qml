@@ -23,9 +23,9 @@ BarWidget {
     onPressed: function(b) {
       if (!root.bar) return
       if (b === Qt.LeftButton)
-        root.bar.run("physis-suite open-tui")
+        root.bar.run("bash -lc 'physis-suite open-tui'")
       else if (b === Qt.RightButton)
-        root.bar.run("physis-suite notify")
+        root.bar.run("bash -lc 'physis-suite notify'")
     }
   }
 }
