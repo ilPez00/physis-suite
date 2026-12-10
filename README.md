@@ -139,7 +139,7 @@ cannot check out root files such as `README.md`.
 
 ## Tested vs not tested
 
-Tested on this machine (15 unit/integration tests):
+Tested on this machine (16 unit/integration tests):
 
 - helper JSON envelope (`ok`/`data`/`error`/`generated_at`) and exit codes;
 - world counts, gate missing-claims mapping, evidence after world;
@@ -150,13 +150,14 @@ Tested on this machine (15 unit/integration tests):
   directory: full depth-1 trees, pinned SHAs, all declared paths present;
 - manifest/QML structural checks, OWL parse+compile with upstream Owl.js,
   `bash -n`, `py_compile`.
+- plugin installed from the public URL into Omarchy 4.6.0 and enabled;
+  the QML loads without errors, but the bar click/dashboard was not verified.
 
 Not verified here (say so, do not claim):
 
-- QML in a live Omarchy/Quickshell session. No `qmlling` binary in the
-  available Qt packages (tried Debian/Ubuntu/Arch containers), and the host is
-  niri/DMS rather than Omarchy. The QML is written against the first-party
-  `omarchy.weather` plugin shape, but registration/click behavior is unproven.
+- Bar click/terminal dashboard in a live Omarchy session. The plugin was
+  installed and enabled on Omarchy 4.6.0 and the QML loaded without errors,
+  but click behavior/dashboard was not verified.
 - OWL runtime/rendering on Olauncher. All 7 files parse and compile with the
   upstream Owl.js parser/compiler (`omalauncher-omarchy-plugin`,
   `owl/VERSION` 1e3aaa7…, Node 22), but the phone tiles/runtime have not run.
