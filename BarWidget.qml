@@ -15,6 +15,8 @@ BarWidget {
   implicitWidth: button.implicitWidth + 12
   implicitHeight: button.implicitHeight
 
+  Component.onCompleted: console.log("PHYSYS_LOADED", button.width, button.height, implicitWidth, implicitHeight, bar ? bar.x : -1)
+
   BarIconButton {
     id: button
     anchors.fill: parent
