@@ -65,6 +65,16 @@ This installs a user service on `0.0.0.0:8777` with a generated token in
 `~/.config/physis-suite/token` (mode 0600). It is read-only: `/status`,
 `/world`, `/gate`, `/evidence`, `/coherence`, `/replant`, `/components`.
 
+## Outside Omarchy (Debian/niri or plain Arch)
+
+The QML bar widget is Omarchy/Quickshell-only. On another desktop, install the helper (`./bin/install.sh`) and run:
+
+```sh
+physis-suite open-tui
+```
+
+Bind that command to a keybinding or desktop entry. On Arch with Omarchy, use the plugin route above; on plain Arch, use the helper plus a keybinding/desktop-entry route. The QML plugin remains optional and Omarchy-only.
+
 ## Install on Olauncher (Android)
 
 1. Copy the whole repository into Omalauncher's Linux home (for example
