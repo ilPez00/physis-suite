@@ -17,6 +17,7 @@ BarWidget {
 
   BarIconButton {
     id: button
+    anchors.fill: parent
     bar: root.bar
     text: "Physis"
     tooltipText: "Physis Suite — left: dashboard · right: status"
