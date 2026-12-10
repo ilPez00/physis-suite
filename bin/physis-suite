@@ -878,6 +878,9 @@ def cmd_open_tui(args: argparse.Namespace) -> int:
     if not cmd:
         print("no terminal found; set PHYSIS_SUITE_TERMINAL or run `physis-suite tui`", file=sys.stderr)
         return 1
+    # Keep the dashboard on screen; plain `tui` renders once and exits.
+    if cmd[-1] == "tui":
+        cmd = cmd + ["--watch"]
     print(f"opening: {' '.join(cmd)}", file=sys.stderr)
     try:
         os.execvp(cmd[0], cmd)
