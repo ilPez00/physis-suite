@@ -292,6 +292,7 @@ class TestFiles(unittest.TestCase):
         self.assertIn('moduleName: "io.github.ilpez00.physis"', qml)
         self.assertIn("physis-suite open-tui", qml)
         self.assertIn("physis-suite notify", qml)
+        self.assertIn("bash -lc 'physis-suite open-tui'", qml)
 
     def test_python_syntax(self):
         subprocess.run([sys.executable, "-m", "py_compile", str(HELPER)], check=True)
