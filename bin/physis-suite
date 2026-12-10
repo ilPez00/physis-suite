@@ -41,11 +41,12 @@ from collections import Counter
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 APP = "physis-suite"
 VERSION = "0.1.0"
+_BRIDGE_SERVING = False
 
 CONFIG_DIR = os.path.expanduser(os.environ.get("PHYSIS_SUITE_CONFIG_DIR", "~/.config/physis-suite"))
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -253,12 +254,15 @@ def status_data() -> dict:
     bridge_info = None
     if isinstance(bridge, dict) and bridge.get("url"):
         bridge_info = {"url": bridge["url"], "configured": True}
-        r = http_json(bridge["url"], bridge.get("token"), "/status", 3)
-        if r.get("ok"):
-            bridge_info["status"] = "reachable"
+        if _BRIDGE_SERVING:
+            bridge_info["status"] = "local"
         else:
-            bridge_info["status"] = "unreachable"
-            bridge_info["detail"] = r.get("detail", "")
+            r = http_json(bridge["url"], bridge.get("token"), "/status", 3)
+            if r.get("ok"):
+                bridge_info["status"] = "reachable"
+            else:
+                bridge_info["status"] = "unreachable"
+                bridge_info["detail"] = r.get("detail", "")
     else:
         bridge_info = {"configured": False}
 
@@ -284,6 +288,25 @@ def http_json(base: str, token: str | None, path: str, timeout: float = 4.0) -> 
         return {"ok": True, "data": data}
     except (HTTPError, URLError, ValueError, TimeoutError, OSError) as exc:
         return {"ok": False, "detail": str(exc)}
+
+
+def bridge_envelope(path: str, timeout: float = 4.0, params: dict | None = None) -> dict | None:
+    """Return the bridge envelope, or None when local data should be used."""
+    cfg = load_config()
+    bridge = cfg.get("bridge")
+    if not cfg.get("prefer_bridge") or not isinstance(bridge, dict) or not bridge.get("url"):
+        return None
+    query = "?" + urlencode(params) if params else ""
+    r = http_json(bridge["url"], bridge.get("token"), path + query, timeout)
+    if not r.get("ok"):
+        return {"ok": False, "detail": "bridge: " + str(r.get("detail", "unreachable"))}
+    data = r.get("data")
+    return data if isinstance(data, dict) else {"ok": False, "detail": "bridge: invalid response"}
+
+
+def bridge_or(path: str, local, timeout: float = 4.0, params: dict | None = None):
+    data = bridge_envelope(path, timeout, params)
+    return data if data is not None else local()
 
 
 def world_data(path: str, timeout: float = 120.0, export: str | None = None) -> dict:
@@ -467,7 +490,7 @@ def print_status(data: dict) -> None:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    data = status_data()
+    data = bridge_or("/status", status_data, 3.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -476,11 +499,20 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_world(args: argparse.Namespace) -> int:
-    path = args.path or load_config().get("world", DEFAULTS["world"])
+    cfg = load_config()
+    path = args.path or cfg.get("world", DEFAULTS["world"])
     export = args.export
     if args.open:
         export = export or os.path.join(expand(path), "physis-world.html")
-    data = world_data(path, args.timeout, export)
+    if args.open or args.export:
+        data = world_data(path, args.timeout, export)
+    else:
+        data = bridge_or(
+            "/world",
+            lambda: world_data(path, args.timeout, export),
+            5.0,
+            {"path": path, "timeout": args.timeout},
+        )
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -511,7 +543,12 @@ def cmd_gate(args: argparse.Namespace) -> int:
     cfg = load_config()
     claims = args.claims or cfg.get("claims", DEFAULTS["claims"])
     path = args.path or cfg.get("world", DEFAULTS["world"])
-    data = gate_data(claims, path, args.timeout)
+    data = bridge_or(
+        "/gate",
+        lambda: gate_data(claims, path, args.timeout),
+        5.0,
+        {"claims": claims, "path": path, "timeout": args.timeout},
+    )
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -525,7 +562,12 @@ def cmd_gate(args: argparse.Namespace) -> int:
 def cmd_evidence(args: argparse.Namespace) -> int:
     cfg = load_config()
     path = args.path or cfg.get("world", DEFAULTS["world"])
-    data = evidence_data(path, args.limit, args.timeout)
+    data = bridge_or(
+        "/evidence",
+        lambda: evidence_data(path, args.limit, args.timeout),
+        5.0,
+        {"path": path, "limit": args.limit},
+    )
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -544,7 +586,8 @@ def cmd_evidence(args: argparse.Namespace) -> int:
 
 
 def cmd_coherence(args: argparse.Namespace) -> int:
-    data = coherence_data(args.url)
+    params = {"url": args.url} if args.url else None
+    data = bridge_or("/coherence", lambda: coherence_data(args.url), 6.0, params)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -558,7 +601,7 @@ def cmd_coherence(args: argparse.Namespace) -> int:
 
 
 def cmd_replant(args: argparse.Namespace) -> int:
-    data = replant_data()
+    data = bridge_or("/replant", replant_data, 5.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -571,7 +614,7 @@ def cmd_replant(args: argparse.Namespace) -> int:
 
 
 def cmd_notify(args: argparse.Namespace) -> int:
-    data = status_data()
+    data = bridge_or("/status", status_data, 3.0)
     comps = data.get("components", [])
     ok = sum(1 for c in comps if c["status"] == "ok")
     warn = sum(1 for c in comps if c["status"] == "warn")
@@ -590,7 +633,7 @@ def cmd_notify(args: argparse.Namespace) -> int:
 
 
 def cmd_components(args: argparse.Namespace) -> int:
-    data = components_data()
+    data = bridge_or("/components", components_data, 5.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -707,6 +750,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
             save_config(cfg)
 
     host = "0.0.0.0" if args.lan else args.host
+    global _BRIDGE_SERVING
+    _BRIDGE_SERVING = True
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "physis-suite/0.1"
@@ -801,6 +846,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        _BRIDGE_SERVING = False
         server.server_close()
     return 0
 
@@ -895,13 +941,28 @@ def collect_tui(args: argparse.Namespace) -> dict:
     world = cfg.get("world", DEFAULTS["world"])
     claims = cfg.get("claims", DEFAULTS["claims"])
     return {
-        "status": status_data(),
-        "world": world_data(world, args.timeout),
-        "evidence": evidence_data(world, 200, args.timeout),
-        "gate": gate_data(claims, world, args.timeout),
-        "coherence": coherence_data(),
-        "replant": replant_data(),
-        "components": components_data(),
+        "status": bridge_or("/status", status_data, 3.0),
+        "world": bridge_or(
+            "/world",
+            lambda: world_data(world, args.timeout),
+            5.0,
+            {"path": world, "timeout": args.timeout},
+        ),
+        "evidence": bridge_or(
+            "/evidence",
+            lambda: evidence_data(world, 200, args.timeout),
+            5.0,
+            {"path": world, "limit": 200},
+        ),
+        "gate": bridge_or(
+            "/gate",
+            lambda: gate_data(claims, world, args.timeout),
+            5.0,
+            {"claims": claims, "path": world, "timeout": args.timeout},
+        ),
+        "coherence": bridge_or("/coherence", lambda: coherence_data(), 6.0),
+        "replant": bridge_or("/replant", replant_data, 5.0),
+        "components": bridge_or("/components", components_data, 5.0),
         "ts": now_iso(),
     }
 

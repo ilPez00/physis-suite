@@ -181,6 +181,86 @@ class TestBridge(HelperTestCase):
         self.assertTrue(ev["ok"])
         self.assertTrue(ev["data"]["ok"])
 
+    def test_phone_prefers_bridge_and_fails_when_bridge_down(self):
+        repo = self.make_repo()
+        cfg = Path(self.env["PHYSIS_SUITE_CONFIG_DIR"])
+        cfg.mkdir(parents=True, exist_ok=True)
+        p = None
+        port = None
+        for _ in range(20):
+            port = self.free_port()
+            (cfg / "config.json").write_text(
+                json.dumps(
+                    {
+                        "world": str(repo),
+                        "bridge": {"url": f"http://127.0.0.1:{port}", "token": "test-token"},
+                        "prefer_bridge": True,
+                    }
+                )
+            )
+            p = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(HELPER),
+                    "serve",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--token",
+                    "test-token",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=self.env,
+            )
+            time.sleep(0.2)
+            if p.poll() is None:
+                break
+            p.kill()
+            p.wait()
+        else:
+            self.fail("could not start bridge on a free port")
+        self.addCleanup(p.terminate)
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/status",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+                with urllib.request.urlopen(req, timeout=1) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            p.kill()
+            self.fail("bridge did not start")
+
+        r = self.run_helper("status", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+
+        r = self.run_helper("world", repo, "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+
+        r = self.run_helper("evidence", "--path", repo, "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+
+        r = self.run_helper("components", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+
+        p.terminate()
+        p.wait(timeout=3)
+        r2 = self.run_helper("status", "--json")
+        self.assertEqual(r2.returncode, 1)
+        self.assertIn("bridge:", r2.stdout + r2.stderr)
+
 
 class TestInstall(HelperTestCase):
     def test_install_desktop_idempotent(self):
@@ -250,6 +330,7 @@ class TestInstall(HelperTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         cfg = json.loads((home / ".config/physis-suite/config.json").read_text())
         self.assertEqual(cfg["bridge"], {"url": "http://127.0.0.1:8777", "token": "test-token"})
+        self.assertTrue(cfg["prefer_bridge"])
         self.assertEqual(stat.S_IMODE((home / ".config/physis-suite/config.json").stat().st_mode), 0o600)
         self.assertEqual(len(list((home / ".config/omarchy-widgets").glob("*.owl"))), 7)
 

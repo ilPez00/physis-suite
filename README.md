@@ -52,7 +52,8 @@ Or, after `omarchy plugin add https://github.com/ilPez00/physis-suite.git --enab
 
 Then reload the bar (or log out/in) so the plugin's `BarWidget.qml` registers.
 The bar widget: left click opens the terminal dashboard (`physis-suite open-tui`),
-right click sends a status notification.
+right click opens a small quick menu (dashboard, status notification, world
+export, close). The old right-click notification is still available from the menu.
 
 Optional LAN bridge for the phone:
 
@@ -93,6 +94,12 @@ Bind that command to a keybinding or desktop entry. On Arch with Omarchy, use th
    (mode 0600) and paste it. Without `--url/--token`, run
    `physis-suite bridge-set http://<ip>:8777 <token>` later. `install-phone.sh` installs the helper and the same OWL widgets under
    `~/.config/omarchy-widgets` and writes `~/.config/physis-suite/config.json`.
+   When it is given a URL/token it also sets `prefer_bridge: true`, so all data
+   commands (status, world, evidence, components, notify, TUI) read from the
+   bridge instead of the phone's local engine. If the bridge is down, those
+   commands fail with a bridge error rather than silently falling back to local
+   data. To use local mode, set `prefer_bridge` to `false` or remove the bridge
+   entry in `config.json`; `bridge-clear` removes the bridge.
 3. If the desktop is asleep/off, widgets show `unavailable`; they never hang
    silently (source timeouts are bounded).
 

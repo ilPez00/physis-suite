@@ -63,6 +63,7 @@ cfg.setdefault("replant_store", os.path.expanduser("~/.local/share/physis-suite/
 cfg.setdefault("coherence_url", "")
 if url and token:
     cfg["bridge"] = {"url": url.rstrip("/"), "token": token}
+    cfg["prefer_bridge"] = True
 
 tmp = config_path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
