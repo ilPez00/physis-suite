@@ -17,6 +17,6 @@
     "description": "Open the Physis Suite terminal dashboard; right-click for the status summary.",
     "category": "Apps",
     "allowMultiple": false,
-    "defaults": {}
+    "defaultSection": "left"
   }
 }
