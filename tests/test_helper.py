@@ -299,6 +299,26 @@ class TestFiles(unittest.TestCase):
         self.assertNotIn("--filter=blob:none", src)
         self.assertNotIn("sparse-checkout set", src)
 
+    def test_open_tui_keeps_dashboard_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = Path(td) / "fake-terminal"
+            args = Path(td) / "args"
+            fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {args}\n")
+            fake.chmod(0o755)
+            env = os.environ.copy()
+            env["PHYSIS_SUITE_TERMINAL"] = str(fake)
+            r = subprocess.run(
+                [sys.executable, str(HELPER), "open-tui"],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            passed = args.read_text().splitlines()
+            self.assertIn("tui", passed)
+            self.assertIn("--watch", passed)
+
     def test_bash_syntax(self):
         for script in ("bin/install.sh", "bin/install-phone.sh"):
             r = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
