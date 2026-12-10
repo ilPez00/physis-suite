@@ -286,7 +286,7 @@ class TestFiles(unittest.TestCase):
         self.assertIn("w.data.world", world)
 
     def test_qml_basics(self):
-        qml = (ROOT / "plugin" / "BarWidget.qml").read_text()
+        qml = (ROOT / "BarWidget.qml").read_text()
         self.assertIn("import QtQuick", qml)
         self.assertIn("BarWidget {", qml)
         self.assertIn('moduleName: "io.github.ilpez00.physis"', qml)

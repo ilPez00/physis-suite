@@ -1,7 +1,7 @@
 Physis Suite
 Copyright (c) 2026 Giovanni Antonio Pezzin
 
-This plugin (manifest.json, plugin/BarWidget.qml, widgets/, bin/physis-suite,
+This plugin (manifest.json, BarWidget.qml, widgets/, bin/physis-suite,
 installers and tests) is licensed under the Apache License, Version 2.0; see
 LICENSE.
 
