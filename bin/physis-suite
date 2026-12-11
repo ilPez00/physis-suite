@@ -843,7 +843,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
                 if route == "/status":
                     data = status_data()
                 elif route == "/world":
-                    data = world_data(load_config().get("world", DEFAULTS["world"]))
+                    # A held request costs a full desktop scan, so the bridge
+                    # gives it a short budget instead of the local 120 s.
+                    data = world_data(
+                        load_config().get("world", DEFAULTS["world"]), timeout=15
+                    )
                 elif route == "/gate":
                     cfg = load_config()
                     data = gate_data(
