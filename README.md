@@ -16,7 +16,7 @@ Omarchy desktop                       Omalauncher (Android)
 Quickshell bar widget  --->  physis-suite  <---  OWL widgets (7)
 manifest.json + BarWidget.qml  helper CLI        status/world/gate/evidence/
      |                       |                   coherence/replay/bundle
-     |                       | bridge (HTTP, Bearer token, read-only)
+     |                       | bridge (loopback HTTP or TLS, Bearer token, read-only)
      +-- physis CLI 1.9.1 ---+----------------------------+
                             (~/.local/bin/physis-suite)
 ```
@@ -55,16 +55,25 @@ The bar widget: left click opens the terminal dashboard (`physis-suite open-tui`
 right click opens a small quick menu (dashboard, status notification, world
 export, close). The old right-click notification is still available from the menu.
 
-Optional LAN bridge for the phone:
+Optional bridge for the phone (loopback plus an authenticated tunnel):
 
 ```sh
 ./bin/install.sh --bridge
 systemctl --user status physis-suite-bridge.service
 ```
 
-This installs a user service on `0.0.0.0:8777` with a generated token in
-`~/.config/physis-suite/token` (mode 0600). It is read-only: `/status`,
-`/world`, `/gate`, `/evidence`, `/coherence`, `/replant`, `/components`.
+This installs a user service on `127.0.0.1:8777` with a generated token in
+`~/.config/physis-suite/token` (mode 0600). The bridge does not log the token
+and no longer accepts it in a URL. For phone access, use an authenticated tunnel
+such as `ssh -L 8777:127.0.0.1:8777 <desktop>`, or run a direct LAN bridge only
+with TLS: `physis-suite serve --lan --tls-cert CERT --tls-key KEY`.
+It is read-only: `/status`, `/world`, `/gate`, `/evidence`, `/coherence`,
+`/replant`, `/components`.
+
+Rotate an exposed token with `physis-suite rotate-token`; it writes the token
+file atomically with mode 0600 and updates the desktop config, then restart the
+bridge (`systemctl --user restart physis-suite-bridge.service`) and update the
+phone with `bridge-set --phone`.
 
 ## Outside Omarchy (Debian/niri or plain Arch)
 
@@ -86,13 +95,14 @@ Bind that command to a keybinding or desktop entry. On Arch with Omarchy, use th
    ```sh
    cd ~/physis-suite
    ./bin/install-phone.sh \
-     --url http://<desktop-lan-ip>:8777 \
+     --url http://127.0.0.1:8777 \
      --token '<paste the token from the desktop>'
    ```
 
-   On the desktop, read the token once with `cat ~/.config/physis-suite/token`
-   (mode 0600) and paste it. Without `--url/--token`, run
-   `physis-suite bridge-set --phone http://<ip>:8777 <token>` later. `install-phone.sh` installs the helper and the same OWL widgets under
+   The `127.0.0.1` URL assumes an SSH/tunnel already forwards that port on the
+   phone. For a direct TLS bridge, use the desktop certificate/hostname and make
+   sure the phone trusts it. Without `--url/--token`, run
+   `physis-suite bridge-set --phone http://<bridge-url> <token>` later. `install-phone.sh` installs the helper and the same OWL widgets under
    `~/.config/omarchy-widgets` and writes `~/.config/physis-suite/config.json`.
    When it is given a URL/token it also sets `prefer_bridge: true`, so all data
    commands (status, world, evidence, components, notify, TUI) read from the
@@ -119,6 +129,7 @@ physis-suite bundle [--fetch|--check]
 physis-suite bridge-set [--phone] URL TOKEN
 physis-suite bridge-print
 physis-suite bridge-clear
+physis-suite rotate-token
 physis-suite install-widgets [--dest DIR]
 physis-suite open-tui
 physis-suite tui

@@ -7,7 +7,8 @@
 #
 # Usage: bin/install.sh [--bridge]
 #   --bridge  also install+start a user service that serves the read-only
-#             bridge on 0.0.0.0:8777 with a generated token.
+#             bridge on loopback 127.0.0.1:8777 with a generated token.
+#             Use an authenticated tunnel (SSH -L or WireGuard) for phone access.
 
 set -euo pipefail
 
@@ -73,6 +74,7 @@ PY
 if [ "$BRIDGE" = "1" ]; then
   TOKEN_FILE="$CONFIG_DIR/token"
   if [ ! -s "$TOKEN_FILE" ]; then
+    umask 077
     python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$TOKEN_FILE"
   fi
   chmod 600 "$TOKEN_FILE"
@@ -80,16 +82,12 @@ if [ "$BRIDGE" = "1" ]; then
     "$HOME/.config/systemd/user/physis-suite-bridge.service"
   systemctl --user daemon-reload
   systemctl --user enable --now physis-suite-bridge.service
-  IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   echo
-  echo "bridge: systemd user service active on port 8777"
+  echo "bridge: systemd user service active on loopback 127.0.0.1:8777"
   echo "token file: $TOKEN_FILE"
-  if [ -n "${IP:-}" ]; then
-    echo "phone bridge URL: http://${IP}:8777"
-    echo "on the phone run: $PLUGIN_DIR/bin/install-phone.sh --url http://${IP}:8777 --token <token in $TOKEN_FILE>"
-  else
-    echo "set the URL with: physis-suite bridge-set http://<desktop-lan-ip>:8777 <token>"
-  fi
+  echo "phone access: use an authenticated tunnel, e.g. ssh -L 8777:127.0.0.1:8777 <desktop>"
+  echo "then on the phone run: $PLUGIN_DIR/bin/install-phone.sh --url http://127.0.0.1:8777 --token <token in $TOKEN_FILE>"
+  echo "For a direct LAN bridge, use TLS: physis-suite serve --lan --tls-cert CERT --tls-key KEY"
 fi
 
 echo

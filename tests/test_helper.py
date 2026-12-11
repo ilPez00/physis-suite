@@ -119,8 +119,13 @@ class TestBridge(HelperTestCase):
     def test_bridge_auth_and_routes(self):
         repo = self.make_repo()
         port = self.free_port()
+        cfg = Path(self.env["PHYSIS_SUITE_CONFIG_DIR"])
+        cfg.mkdir(parents=True, exist_ok=True)
+        token_file = cfg / "token"
+        token_file.write_text("test-token\n")
+        token_file.chmod(0o600)
         p = subprocess.Popen(
-            [sys.executable, str(HELPER), "serve", "--host", "127.0.0.1", "--port", str(port), "--token", "test-token"],
+            [sys.executable, str(HELPER), "serve", "--host", "127.0.0.1", "--port", str(port), "--token-file", str(token_file)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -166,6 +171,10 @@ class TestBridge(HelperTestCase):
         self.assertEqual(set(denied), {"ok", "data", "error", "generated_at"})
         self.assertFalse(denied["ok"])
 
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            get(f"/status?token=test-token")
+        self.assertEqual(ctx.exception.code, 401)
+
         with get("/status", "test-token") as r:
             status = json.loads(r.read())
         self.assertTrue(status["ok"])
@@ -180,6 +189,77 @@ class TestBridge(HelperTestCase):
             ev = json.loads(r.read())
         self.assertTrue(ev["ok"])
         self.assertTrue(ev["data"]["ok"])
+
+    def test_lan_requires_tls(self):
+        cfg = Path(self.env["PHYSIS_SUITE_CONFIG_DIR"])
+        cfg.mkdir(parents=True, exist_ok=True)
+        token_file = cfg / "token"
+        token_file.write_text("test-token\n")
+        token_file.chmod(0o600)
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(HELPER),
+                "serve",
+                "--lan",
+                "--port",
+                str(self.free_port()),
+                "--token-file",
+                str(token_file),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=self.env,
+        )
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("refusing plain HTTP", r.stderr)
+
+    def test_token_file_private_and_logs_redact_query(self):
+        cfg = Path(self.env["PHYSIS_SUITE_CONFIG_DIR"])
+        cfg.mkdir(parents=True, exist_ok=True)
+        port = self.free_port()
+        token_file = cfg / "token"
+        token_file.write_text("test-token\n")
+        token_file.chmod(0o600)
+        p = subprocess.Popen(
+            [
+                sys.executable,
+                str(HELPER),
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--token-file",
+                str(token_file),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self.env,
+        )
+        self.addCleanup(p.terminate)
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/status?token=leak-check",
+                    headers={"Authorization": "Bearer test-token"},
+                )
+                with urllib.request.urlopen(req, timeout=1) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            p.kill()
+            self.fail("bridge did not start")
+        self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+        p.terminate()
+        out, err = p.communicate(timeout=3)
+        self.assertNotIn("test-token", err)
+        self.assertNotIn("leak-check", err)
 
     def test_phone_prefers_bridge_and_fails_when_bridge_down(self):
         repo = self.make_repo()
@@ -198,6 +278,8 @@ class TestBridge(HelperTestCase):
                     }
                 )
             )
+            (cfg / "token").write_text("test-token\n")
+            (cfg / "token").chmod(0o600)
             p = subprocess.Popen(
                 [
                     sys.executable,
@@ -207,8 +289,8 @@ class TestBridge(HelperTestCase):
                     "127.0.0.1",
                     "--port",
                     str(port),
-                    "--token",
-                    "test-token",
+                    "--token-file",
+                    str(cfg / "token"),
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -263,6 +345,50 @@ class TestBridge(HelperTestCase):
 
 
 class TestInstall(HelperTestCase):
+    def test_install_bridge_token_private_and_loopback_unit(self):
+        home = Path(self.tmp.name) / "bridge-home"
+        home.mkdir()
+        fake_bin = Path(self.tmp.name) / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "systemctl").write_text("#!/bin/sh\nexit 0\n")
+        (fake_bin / "systemctl").chmod(0o755)
+        env = self.env.copy()
+        env.update(
+            {
+                "HOME": str(home),
+                "BIN_DIR": str(home / ".local/bin"),
+                "CONFIG_DIR": str(home / ".config/physis-suite"),
+                "WIDGETS_DIR": str(home / ".config/omarchy-widgets"),
+                "PATH": f"{fake_bin}:{env['PATH']}",
+            }
+        )
+        r = subprocess.run(
+            ["bash", str(ROOT / "bin/install.sh"), "--bridge"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        token_file = home / ".config/physis-suite/token"
+        self.assertTrue(token_file.is_file())
+        self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+        unit = (home / ".config/systemd/user/physis-suite-bridge.service").read_text()
+        self.assertIn("serve --port 8777 --token-file", unit)
+        self.assertNotIn("--lan", unit)
+
+    def test_rotate_token_updates_config_private(self):
+        self.run_helper("bridge-set", "http://127.0.0.1:8777", "old-token")
+        r = self.run_helper("rotate-token")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        token_file = Path(self.env["PHYSIS_SUITE_CONFIG_DIR"]) / "token"
+        self.assertTrue(token_file.is_file())
+        self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+        new_token = token_file.read_text().strip()
+        self.assertNotEqual(new_token, "old-token")
+        cfg = json.loads((Path(self.env["PHYSIS_SUITE_CONFIG_DIR"]) / "config.json").read_text())
+        self.assertEqual(cfg["bridge"]["token"], new_token)
+
     def test_bridge_set_phone_sets_prefer(self):
         r = self.run_helper("bridge-set", "--phone", "http://127.0.0.1:8777", "test-token")
         self.assertEqual(r.returncode, 0, r.stderr)

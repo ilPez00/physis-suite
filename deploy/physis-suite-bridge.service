@@ -1,10 +1,10 @@
 [Unit]
-Description=Physis Suite read-only LAN bridge
+Description=Physis Suite read-only loopback bridge
 After=default.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/physis-suite serve --lan --port 8777 --token-file %h/.config/physis-suite/token
+ExecStart=%h/.local/bin/physis-suite serve --port 8777 --token-file %h/.config/physis-suite/token
 Restart=on-failure
 RestartSec=2
 
