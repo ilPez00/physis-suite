@@ -323,15 +323,22 @@ class TestBridge(HelperTestCase):
 
         r = self.run_helper("status", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+        status = json.loads(r.stdout)["data"]
+        self.assertTrue(status["ok"])
+        self.assertIsInstance(status["components"], list)
 
         r = self.run_helper("world", repo, "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+        world = json.loads(r.stdout)["data"]
+        self.assertTrue(world["ok"])
+        self.assertTrue(world["path"].endswith("repo"))
 
         r = self.run_helper("evidence", "--path", repo, "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(json.loads(r.stdout)["data"]["ok"])
+        evidence = json.loads(r.stdout)["data"]
+        self.assertTrue(evidence["ok"])
+        self.assertIsInstance(evidence["count"], int)
+        self.assertTrue(evidence["path"].endswith("repo"))
 
         r = self.run_helper("components", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
