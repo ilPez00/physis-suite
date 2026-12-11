@@ -344,6 +344,26 @@ class TestBridge(HelperTestCase):
         self.assertIn("bridge:", r2.stdout + r2.stderr)
 
 
+    def test_status_plain_fails_cleanly_when_bridge_is_down(self):
+        cfg = Path(self.env["PHYSIS_SUITE_CONFIG_DIR"])
+        cfg.mkdir(parents=True, exist_ok=True)
+        port = self.free_port()
+        (cfg / "config.json").write_text(
+            json.dumps(
+                {
+                    "world": str(self.make_repo()),
+                    "bridge": {"url": f"http://127.0.0.1:{port}", "token": "t"},
+                    "prefer_bridge": True,
+                }
+            )
+        )
+        (cfg / "token").write_text("t\n")
+        r = self.run_helper("status")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr + r.stdout)
+        self.assertIn("bridge", r.stdout)
+
+
 class TestInstall(HelperTestCase):
     def test_install_bridge_token_private_and_loopback_unit(self):
         home = Path(self.tmp.name) / "bridge-home"

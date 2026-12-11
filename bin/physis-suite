@@ -516,8 +516,12 @@ def components_data() -> dict:
 
 
 def print_status(data: dict) -> None:
-    print(f"{APP} {VERSION} — {'ok' if data['ok'] else 'degraded'}")
-    for c in data["components"]:
+    print(f"{APP} {VERSION} — {'ok' if data.get('ok') else 'degraded'}")
+    components = data.get("components")
+    if not components:
+        print(f"  bridge  {'error':7} {data.get('detail') or 'no component data'}")
+        return
+    for c in components:
         print(f"  {c['status']:7} {c['name']:16} {c['detail']}")
     b = data.get("bridge") or {}
     if b.get("configured"):
