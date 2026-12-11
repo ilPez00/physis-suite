@@ -124,6 +124,7 @@ class TestBridge(HelperTestCase):
         token_file = cfg / "token"
         token_file.write_text("test-token\n")
         token_file.chmod(0o600)
+        (cfg / "config.json").write_text(json.dumps({"world": str(repo)}))
         p = subprocess.Popen(
             [sys.executable, str(HELPER), "serve", "--host", "127.0.0.1", "--port", str(port), "--token-file", str(token_file)],
             stdout=subprocess.PIPE,
@@ -184,6 +185,12 @@ class TestBridge(HelperTestCase):
         self.assertTrue(world["ok"])
         self.assertTrue(world["data"]["ok"])
         self.assertGreaterEqual(world["data"]["world"]["files"], 3)
+
+        leak = Path(self.tmp.name) / "leak.html"
+        with get(f"/world?path=/etc&export={leak}", "test-token") as r:
+            hardened = json.loads(r.read())
+        self.assertEqual(hardened["data"]["path"], str(repo))
+        self.assertFalse(leak.exists())
 
         with get(f"/evidence?path={repo}", "test-token") as r:
             ev = json.loads(r.read())

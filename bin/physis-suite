@@ -554,12 +554,7 @@ def cmd_world(args: argparse.Namespace) -> int:
     if args.open or args.export:
         data = world_data(path, args.timeout, export)
     else:
-        data = bridge_or(
-            "/world",
-            lambda: world_data(path, args.timeout, export),
-            5.0,
-            {"path": path, "timeout": args.timeout},
-        )
+        data = bridge_or("/world", lambda: world_data(path, args.timeout, export), 5.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -590,12 +585,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     cfg = load_config()
     claims = args.claims or cfg.get("claims", DEFAULTS["claims"])
     path = args.path or cfg.get("world", DEFAULTS["world"])
-    data = bridge_or(
-        "/gate",
-        lambda: gate_data(claims, path, args.timeout),
-        5.0,
-        {"claims": claims, "path": path, "timeout": args.timeout},
-    )
+    data = bridge_or("/gate", lambda: gate_data(claims, path, args.timeout), 5.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -609,12 +599,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
 def cmd_evidence(args: argparse.Namespace) -> int:
     cfg = load_config()
     path = args.path or cfg.get("world", DEFAULTS["world"])
-    data = bridge_or(
-        "/evidence",
-        lambda: evidence_data(path, args.limit, args.timeout),
-        5.0,
-        {"path": path, "limit": args.limit},
-    )
+    data = bridge_or("/evidence", lambda: evidence_data(path, args.limit, args.timeout), 5.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -633,8 +618,7 @@ def cmd_evidence(args: argparse.Namespace) -> int:
 
 
 def cmd_coherence(args: argparse.Namespace) -> int:
-    params = {"url": args.url} if args.url else None
-    data = bridge_or("/coherence", lambda: coherence_data(args.url), 6.0, params)
+    data = bridge_or("/coherence", lambda: coherence_data(args.url), 6.0)
     if args.json:
         print(json.dumps(envelope(data), indent=2, sort_keys=True))
     else:
@@ -859,26 +843,19 @@ def cmd_serve(args: argparse.Namespace) -> int:
                 if route == "/status":
                     data = status_data()
                 elif route == "/world":
-                    data = world_data(
-                        qs.get("path", [load_config().get("world", DEFAULTS["world"])])[0],
-                        float(qs.get("timeout", ["120"])[0]),
-                        qs.get("export", [None])[0],
-                    )
+                    data = world_data(load_config().get("world", DEFAULTS["world"]))
                 elif route == "/gate":
+                    cfg = load_config()
                     data = gate_data(
-                        qs.get("claims", [load_config().get("claims", DEFAULTS["claims"])])[0],
-                        qs.get("path", [load_config().get("world", DEFAULTS["world"])])[0],
-                        float(qs.get("timeout", ["120"])[0]),
+                        cfg.get("claims", DEFAULTS["claims"]),
+                        cfg.get("world", DEFAULTS["world"]),
                     )
                 elif route == "/evidence":
-                    data = evidence_data(
-                        qs.get("path", [load_config().get("world", DEFAULTS["world"])])[0],
-                        int(qs.get("limit", ["200"])[0]),
-                    )
+                    data = evidence_data(load_config().get("world", DEFAULTS["world"]))
                 elif route == "/coherence":
-                    data = coherence_data(qs.get("url", [None])[0])
+                    data = coherence_data()
                 elif route == "/replant":
-                    data = replant_data(qs.get("store", [None])[0])
+                    data = replant_data()
                 elif route == "/components":
                     data = components_data()
                 else:
@@ -1020,23 +997,12 @@ def collect_tui(args: argparse.Namespace) -> dict:
     claims = cfg.get("claims", DEFAULTS["claims"])
     return {
         "status": bridge_or("/status", status_data, 3.0),
-        "world": bridge_or(
-            "/world",
-            lambda: world_data(world, args.timeout),
-            5.0,
-            {"path": world, "timeout": args.timeout},
-        ),
+        "world": bridge_or("/world", lambda: world_data(world, args.timeout), 5.0),
         "evidence": bridge_or(
-            "/evidence",
-            lambda: evidence_data(world, 200, args.timeout),
-            5.0,
-            {"path": world, "limit": 200},
+            "/evidence", lambda: evidence_data(world, 200, args.timeout), 5.0
         ),
         "gate": bridge_or(
-            "/gate",
-            lambda: gate_data(claims, world, args.timeout),
-            5.0,
-            {"claims": claims, "path": world, "timeout": args.timeout},
+            "/gate", lambda: gate_data(claims, world, args.timeout), 5.0
         ),
         "coherence": bridge_or("/coherence", lambda: coherence_data(), 6.0),
         "replant": bridge_or("/replant", replant_data, 5.0),
