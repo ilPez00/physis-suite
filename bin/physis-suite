@@ -336,7 +336,15 @@ def bridge_envelope(path: str, timeout: float = 4.0, params: dict | None = None)
     if not r.get("ok"):
         return {"ok": False, "detail": "bridge: " + str(r.get("detail", "unreachable"))}
     data = r.get("data")
-    return data if isinstance(data, dict) else {"ok": False, "detail": "bridge: invalid response"}
+    if not isinstance(data, dict):
+        return {"ok": False, "detail": "bridge: invalid response"}
+    inner = data.get("data")
+    if isinstance(inner, dict) and ("ok" in data or "generated_at" in data):
+        if not data.get("ok"):
+            detail = data.get("error") or inner.get("detail") or "bridge reported failure"
+            return {"ok": False, "detail": "bridge: " + str(detail)}
+        return inner
+    return data
 
 
 def bridge_or(path: str, local, timeout: float = 4.0, params: dict | None = None):
