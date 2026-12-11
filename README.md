@@ -92,7 +92,7 @@ Bind that command to a keybinding or desktop entry. On Arch with Omarchy, use th
 
    On the desktop, read the token once with `cat ~/.config/physis-suite/token`
    (mode 0600) and paste it. Without `--url/--token`, run
-   `physis-suite bridge-set http://<ip>:8777 <token>` later. `install-phone.sh` installs the helper and the same OWL widgets under
+   `physis-suite bridge-set --phone http://<ip>:8777 <token>` later. `install-phone.sh` installs the helper and the same OWL widgets under
    `~/.config/omarchy-widgets` and writes `~/.config/physis-suite/config.json`.
    When it is given a URL/token it also sets `prefer_bridge: true`, so all data
    commands (status, world, evidence, components, notify, TUI) read from the
@@ -116,7 +116,7 @@ physis-suite coherence --json       # optional shared graph reachability
 physis-suite replant --json         # optional replay-store stats
 physis-suite components --json      # the pinned bundle index
 physis-suite bundle [--fetch|--check]
-physis-suite bridge-set URL TOKEN
+physis-suite bridge-set [--phone] URL TOKEN
 physis-suite bridge-print
 physis-suite bridge-clear
 physis-suite install-widgets [--dest DIR]

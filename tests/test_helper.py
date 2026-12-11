@@ -263,6 +263,14 @@ class TestBridge(HelperTestCase):
 
 
 class TestInstall(HelperTestCase):
+    def test_bridge_set_phone_sets_prefer(self):
+        r = self.run_helper("bridge-set", "--phone", "http://127.0.0.1:8777", "test-token")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("prefer bridge", r.stdout)
+        cfg = json.loads((Path(self.env["PHYSIS_SUITE_CONFIG_DIR"]) / "config.json").read_text())
+        self.assertEqual(cfg["bridge"], {"url": "http://127.0.0.1:8777", "token": "test-token"})
+        self.assertTrue(cfg["prefer_bridge"])
+
     def test_install_desktop_idempotent(self):
         home = Path(self.tmp.name) / "home"
         home.mkdir()

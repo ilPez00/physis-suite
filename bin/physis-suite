@@ -854,8 +854,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def cmd_bridge_set(args: argparse.Namespace) -> int:
     cfg = load_config()
     cfg["bridge"] = {"url": args.url.rstrip("/"), "token": args.token}
+    if args.phone:
+        cfg["prefer_bridge"] = True
     save_config(cfg)
     print(f"bridge: {args.url.rstrip('/')}")
+    if args.phone:
+        print("phone: prefer bridge for data commands")
     return 0
 
 
@@ -1095,6 +1099,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("bridge-set", help="configure the phone/desktop bridge")
     p.add_argument("url")
     p.add_argument("token")
+    p.add_argument("--phone", action="store_true", help="also prefer the bridge on this device")
     p.set_defaults(func=cmd_bridge_set)
 
     p = sub.add_parser("bridge-print", help="print the configured bridge")
